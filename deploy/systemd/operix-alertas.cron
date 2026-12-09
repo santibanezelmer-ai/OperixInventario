@@ -1,0 +1,10 @@
+# /etc/cron.d/operix-inventario — tareas programadas.
+# Requiere /etc/operix/operix.env con CRON_TOKEN y BACKUP_DIR (ver docs/INSTALACION.md).
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Alertas automáticas (stock crítico, garantías, préstamos atrasados, mantenciones) cada hora
+5 * * * * operix . /etc/operix/operix.env && curl -fsS -X POST -H "Authorization: Bearer $CRON_TOKEN" http://127.0.0.1:3000/api/alertas/ejecutar >> /var/log/operix/alertas.log 2>&1
+
+# Respaldo diario de base de datos y archivos adjuntos
+30 2 * * * operix /opt/operix-inventario/src/scripts/backup.sh >> /var/log/operix/backup.log 2>&1

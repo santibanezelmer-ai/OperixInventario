@@ -1,0 +1,58 @@
+services:
+  db:
+    image: postgres:16-bookworm
+    container_name: operix-inventario-db-local
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: operix_inventario_local
+      POSTGRES_USER: operix
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5434:5432"
+    volumes:
+      - operix_local_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U operix -d operix_inventario_local"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      target: tools
+    env_file:
+      - .env.local
+    environment:
+      DATABASE_URL: postgresql://operix:${POSTGRES_PASSWORD}@db:5432/operix_inventario_local?schema=public
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build:
+      context: .
+      target: runner
+    container_name: operix-inventario-app-local
+    restart: unless-stopped
+    env_file:
+      - .env.local
+    environment:
+      DATABASE_URL: postgresql://operix:${POSTGRES_PASSWORD}@db:5432/operix_inventario_local?schema=public
+      STORAGE_DIR: /var/lib/operix/archivos
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "3000:3000"
+    volumes:
+      - operix_local_archivos:/var/lib/operix/archivos
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  operix_local_pgdata:
+  operix_local_archivos:

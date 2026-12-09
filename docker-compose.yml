@@ -1,0 +1,66 @@
+# OPERIX Inventario — despliegue completo en un servidor Linux institucional.
+# Uso:
+#   cp .env.example .env.production      # completar valores (incluye POSTGRES_PASSWORD)
+#   docker compose --env-file .env.production up -d --build
+services:
+  db:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-operix_inventario}
+      POSTGRES_USER: ${POSTGRES_USER:-operix}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env.production}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [interna]
+
+  # Aplica migraciones y crea permisos, roles base y administrador inicial (idempotente).
+  migrate:
+    build: { context: ., target: tools }
+    env_file: .env.production
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-operix}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-operix_inventario}?schema=public
+    depends_on:
+      db: { condition: service_healthy }
+    restart: "no"
+    networks: [interna]
+
+  app:
+    build: { context: ., target: runner }
+    restart: unless-stopped
+    env_file: .env.production
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-operix}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-operix_inventario}?schema=public
+      STORAGE_DIR: /var/lib/operix/archivos
+      TZ: ${TZ:-America/Santiago}
+    volumes:
+      - archivos:/var/lib/operix/archivos
+    depends_on:
+      db: { condition: service_healthy }
+      migrate: { condition: service_completed_successfully }
+    networks: [interna]
+
+  nginx:
+    image: nginx:1.27-bookworm
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/certs:/etc/nginx/certs:ro
+    depends_on: [app]
+    networks: [interna]
+
+volumes:
+  pgdata:
+  archivos:
+
+networks:
+  interna:

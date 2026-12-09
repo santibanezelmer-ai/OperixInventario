@@ -1,26 +1,55 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+@theme {
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --color-marca-50: #eef4ff;
+  --color-marca-100: #dbe6fe;
+  --color-marca-200: #bfd3fe;
+  --color-marca-500: #3b6fe0;
+  --color-marca-600: #2453c7;
+  --color-marca-700: #1c41a1;
+  --color-marca-800: #1b3680;
+  --color-marca-900: #172c5e;
+  --color-marca-950: #0f1b3d;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-slate-50 text-slate-800 antialiased; font-family: var(--font-sans); }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-marca-500; }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* Base de botones: definida como utilidad para poder componerla con @apply (Tailwind v4). */
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-50;
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer components {
+  .btn-primario { @apply btn bg-marca-600 text-white shadow-sm hover:bg-marca-700; }
+  .btn-secundario { @apply btn border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-50; }
+  .btn-peligro { @apply btn bg-red-600 text-white shadow-sm hover:bg-red-700; }
+  .btn-exito { @apply btn bg-emerald-600 text-white shadow-sm hover:bg-emerald-700; }
+  .btn-fantasma { @apply btn text-slate-600 hover:bg-slate-100; }
+  .btn-sm { @apply px-2.5 py-1.5 text-xs; }
+
+  .input { @apply block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 shadow-sm placeholder:text-slate-400 focus:border-marca-500 focus:ring-2 focus:ring-marca-200 focus:outline-none disabled:bg-slate-100; }
+  .label { @apply mb-1 block text-xs font-semibold tracking-wide text-slate-600 uppercase; }
+
+  .card { @apply rounded-xl border border-slate-200 bg-white shadow-sm; }
+  .card-body { @apply p-4 sm:p-5; }
+  .card-titulo { @apply text-sm font-semibold text-slate-800; }
+
+  .tabla { @apply w-full text-left text-sm; }
+  .tabla thead th { @apply border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-semibold tracking-wide text-slate-500 uppercase whitespace-nowrap; }
+  .tabla tbody td { @apply border-b border-slate-100 px-3 py-2.5 align-top; }
+  .tabla tbody tr:hover { @apply bg-marca-50/40; }
+
+  .badge { @apply inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap; }
+  .link { @apply font-medium text-marca-700 hover:underline; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: white; }
+  .print-area { margin: 0; padding: 0; }
 }

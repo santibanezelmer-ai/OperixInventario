@@ -1,0 +1,33 @@
+# Servicio systemd para instalación sin Docker.
+# Copiar a /etc/systemd/system/ y ejecutar:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now operix-inventario
+[Unit]
+Description=OPERIX Inventario (Next.js)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=operix
+Group=operix
+WorkingDirectory=/opt/operix-inventario/app
+EnvironmentFile=/etc/operix/operix.env
+Environment=NODE_ENV=production PORT=3000 HOSTNAME=127.0.0.1
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+RestartSec=5
+
+# Endurecimiento
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/operix
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target
