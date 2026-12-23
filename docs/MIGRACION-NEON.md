@@ -1,6 +1,8 @@
 # Auditoría y plan de migración: PostgreSQL local → Neon
 
-Fecha: 2026-12-23. Estado: **plan pendiente de aprobación. No se ha migrado ningún dato.**
+Fecha: 2026-12-23. Estado: **no se usó.** El responsable confirmó que no había datos reales que recuperar, así que Neon se inició desde cero: migraciones al día, seed con 6 roles, 43 permisos y 10 parámetros, y un administrador con cambio de clave obligatorio.
+
+El plan queda como referencia por si aparece una base local con datos. En ese caso hay que revisarlo, porque Neon ya no está vacío.
 
 ## 1. Qué está comprobado y qué falta
 
