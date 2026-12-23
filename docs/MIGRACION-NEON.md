@@ -25,6 +25,10 @@ Abre una transacción `READ ONLY` y no modifica la base. Informa cantidades por 
 
 La primera línea dice qué base se auditó, y la segunda qué otras bases hay en el servidor. `npm run db:dev` crea `operix_dev` y `operix_test`: hay que confirmar cuál contiene los datos reales.
 
+Puede haber una tercera base, `operix_inventario_local`, en el puerto 5434, si se usó `docker-compose.local.yml`. Es otro servidor, así que se audita por separado.
+
+> **No la encienda con `docker compose up` antes de migrar**: el servicio `migrate` ejecuta las migraciones y el seed al arrancar. Para encender sólo la base: `docker compose --env-file .env.local -f docker-compose.local.yml up -d db`.
+
 ## 3. Qué se migra
 
 | Grupo | Tablas | Decisión |
