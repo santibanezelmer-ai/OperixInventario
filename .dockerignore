@@ -10,3 +10,6 @@ backups
 deploy/certs
 tsconfig.tsbuildinfo
 *.log
+.open-next
+.wrangler
+.dev.vars*

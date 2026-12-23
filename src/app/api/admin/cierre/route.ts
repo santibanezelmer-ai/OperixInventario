@@ -5,6 +5,7 @@ import { AppError } from "@/lib/errors";
 import { requerirApi, tiene } from "@/lib/auth";
 import { auditar } from "@/lib/audit";
 import { periodoTexto } from "@/lib/format";
+import { partesLocales } from "@/lib/zona";
 
 const schema = z.object({
   anio: z.coerce.number().int().min(2000).max(2100), mes: z.coerce.number().int().min(1).max(12),
@@ -15,8 +16,8 @@ const schema = z.object({
 export const POST = ruta(async (req) => {
   const u = await requerirApi("admin.cierre", "admin.cierre_reabrir");
   const d = await cuerpo(req, schema);
-  const hoy = new Date();
-  if (d.anio * 12 + d.mes > hoy.getFullYear() * 12 + hoy.getMonth() + 1) throw new AppError("No se puede cerrar un período futuro");
+  const hoy = partesLocales();
+  if (d.anio * 12 + d.mes > hoy.anio * 12 + hoy.mes) throw new AppError("No se puede cerrar un período futuro");
   return prisma.$transaction(async (tx) => {
     const actual = await tx.cierreMensual.findUnique({ where: { anio_mes: { anio: d.anio, mes: d.mes } } });
     if (d.accion === "cerrar") {

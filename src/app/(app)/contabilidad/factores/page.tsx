@@ -4,12 +4,13 @@ import { Encabezado } from "@/components/ui/encabezado";
 import { ApiForm } from "@/components/ui/formularios";
 import { Campo } from "@/components/ui/campos";
 import { MESES, toNum } from "@/lib/format";
+import { partesLocales } from "@/lib/zona";
 
 export const metadata = { title: "Factores de corrección monetaria" };
 
 export default async function Factores({ searchParams }: { searchParams: Promise<{ anio?: string }> }) {
   const u = await requerirPagina("contabilidad.ver");
-  const anio = Number((await searchParams).anio) || new Date().getFullYear();
+  const anio = Number((await searchParams).anio) || partesLocales().anio;
   const factores = await prisma.factorCorreccion.findMany({ where: { anio } });
   const val = (m: number) => { const f = factores.find((x) => x.mesOrigen === m); return f ? String(toNum(f.porcentaje)) : ""; };
   const editable = tiene(u, "contabilidad.factores");

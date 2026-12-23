@@ -2,12 +2,12 @@
  * Datos estructurales mínimos: permisos, roles base, parámetros y el usuario
  * administrador inicial. NO crea bienes, centros, cuentas ni datos ficticios.
  */
-import { PrismaClient } from "@prisma/client";
-import { hash } from "@node-rs/argon2";
+import { hashPassword } from "../src/lib/clave";
+import { crearPrisma } from "../src/lib/db";
 import { PERMISOS, ROLES_BASE } from "../src/lib/permisos";
 import { PARAMETROS_DEFECTO } from "../src/lib/parametros";
 
-const prisma = new PrismaClient();
+const prisma = crearPrisma();
 
 async function main() {
   for (const [codigo, [modulo, descripcion]] of Object.entries(PERMISOS)) {
@@ -47,7 +47,7 @@ async function main() {
     await prisma.usuario.create({
       data: {
         email, nombre: process.env.ADMIN_NOMBRE || "Administrador", rolId: rol.id,
-        passwordHash: await hash(clave, { memoryCost: 19456, timeCost: 2, parallelism: 1 }),
+        passwordHash: await hashPassword(clave),
         debeCambiarClave: process.env.APP_ENV !== "development",
       },
     });

@@ -7,6 +7,7 @@ import { Badge, Paginacion, Vacio } from "@/components/ui/basicos";
 import { Pestanas } from "@/components/ui/pestanas";
 import { ApiButton } from "@/components/ui/formularios";
 import { etiqueta, fmtFechaHora } from "@/lib/format";
+import { leerFechaHora } from "@/lib/zona";
 
 export const metadata = { title: "Movimientos" };
 const PP = 25;
@@ -62,7 +63,7 @@ export default async function Movimientos({ searchParams }: { searchParams: Prom
     const where = {
       ...(u.centros ? { activo: { centroCostoId: { in: u.centros } } } : {}),
       ...(sp.tipo ? { tipo: sp.tipo as "TRASLADO" } : {}),
-      ...(sp.desde || sp.hasta ? { fecha: { ...(sp.desde ? { gte: new Date(sp.desde) } : {}), ...(sp.hasta ? { lte: new Date(sp.hasta + "T23:59:59") } : {}) } } : {}),
+      ...(sp.desde || sp.hasta ? { fecha: { ...(sp.desde ? { gte: leerFechaHora(`${sp.desde}T00:00:00`) } : {}), ...(sp.hasta ? { lte: leerFechaHora(`${sp.hasta}T23:59:59`) } : {}) } } : {}),
     };
     const [total, filas] = await Promise.all([
       prisma.movimientoActivo.count({ where }),

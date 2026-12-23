@@ -1,0 +1,20 @@
+// OPERIX Inventario en Cloudflare Workers. Ver docs/CLOUDFLARE.md.
+// Secretos (nunca en este archivo): DATABASE_URL y CRON_TOKEN.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "operix-inventario",
+  "main": "cloudflare/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "operix-inventario" }],
+  "r2_buckets": [{ "binding": "ARCHIVOS", "bucket_name": "operix-inventario-archivos" }],
+  // Cerca de la base de datos en São Paulo.
+  "placement": { "region": "aws:sa-east-1" },
+  // Alertas diarias, 11:15 UTC (07:15 u 08:15 en Chile).
+  "triggers": { "crons": ["15 11 * * *"] },
+  // Requiere el plan Workers Paid: el plan gratuito corta cada solicitud a los 10 ms de CPU.
+  "limits": { "cpu_ms": 120000 },
+  "observability": { "enabled": true },
+  "vars": { "APP_ENV": "production", "TZ": "America/Santiago", "SESSION_HOURS": "8", "MAX_UPLOAD_MB": "25" }
+}

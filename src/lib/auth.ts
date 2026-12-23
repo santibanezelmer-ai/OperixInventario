@@ -2,9 +2,9 @@ import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createHash, randomBytes } from "node:crypto";
-import { hash, verify } from "@node-rs/argon2";
 import { prisma } from "./db";
 import { AppError } from "./errors";
+import { EN_WORKERS } from "./plataforma";
 import type { Permiso } from "./permisos";
 
 export const COOKIE_SESION = "operix_session";
@@ -12,11 +12,7 @@ const HORAS = Number(process.env.SESSION_HOURS || 8);
 export const MAX_INTENTOS = 5;
 export const MINUTOS_BLOQUEO = 15;
 
-// Argon2id (por defecto en @node-rs/argon2) con parámetros recomendados por OWASP.
-const ARGON = { memoryCost: 19456, timeCost: 2, parallelism: 1 };
-export const hashPassword = (plano: string) => hash(plano, ARGON);
-export const verificarPassword = (hashGuardado: string, plano: string) =>
-  verify(hashGuardado, plano).catch(() => false);
+export { hashPassword, verificarPassword } from "./clave";
 
 export function validarFortaleza(clave: string): string | null {
   if (clave.length < 10) return "La contraseña debe tener al menos 10 caracteres";
@@ -41,6 +37,8 @@ export interface UsuarioSesion {
 
 export async function infoCliente() {
   const h = await headers();
+  // En Cloudflare el cliente puede falsear x-forwarded-for; cf-connecting-ip lo fija la red. Con nginx es al revés.
+  if (EN_WORKERS) return { ip: h.get("cf-connecting-ip")?.slice(0, 64) || null, userAgent: h.get("user-agent")?.slice(0, 300) ?? null };
   return {
     ip: (h.get("x-forwarded-for")?.split(",")[0] || h.get("x-real-ip") || "").trim().slice(0, 64) || null,
     userAgent: h.get("user-agent")?.slice(0, 300) ?? null,

@@ -7,6 +7,7 @@ import { ApiButton, ApiForm } from "@/components/ui/formularios";
 import { Campo, CampoSelect } from "@/components/ui/campos";
 import { fmtCLP, fmtFechaHora, MESES, periodoTexto, toNum, etiqueta } from "@/lib/format";
 import { parametro } from "@/lib/parametros";
+import { partesLocales } from "@/lib/zona";
 
 export const metadata = { title: "Contabilidad" };
 
@@ -20,8 +21,8 @@ export default async function Contabilidad() {
     parametro("depreciacion.inicio"),
   ]);
   const nombre = new Map(usuarios.map((x) => [x.id, x.nombre]));
-  const hoy = new Date();
-  const siguiente = ultimo ? (ultimo.mes === 12 ? { anio: ultimo.anio + 1, mes: 1 } : { anio: ultimo.anio, mes: ultimo.mes + 1 }) : { anio: hoy.getFullYear(), mes: hoy.getMonth() + 1 };
+  const hoy = partesLocales();
+  const siguiente = ultimo ? (ultimo.mes === 12 ? { anio: ultimo.anio + 1, mes: 1 } : { anio: ultimo.anio, mes: ultimo.mes + 1 }) : { anio: hoy.anio, mes: hoy.mes };
   const ultimoVigente = procesos.find((p) => p.estado === "PROCESADO");
   const valor = toNum(totales._sum.valorActualizado);
   const dep = toNum(totales._sum.depreciacionAcumulada);
@@ -49,7 +50,7 @@ export default async function Contabilidad() {
           <Tarjeta titulo="Procesar corrección monetaria anual">
             <p className="mb-3 text-sm text-slate-600">Aplica los factores SII del ejercicio al valor actualizado y a la depreciación acumulada inicial, generando el asiento de corrección. Requiere factores ingresados para todos los meses de origen involucrados y la cuenta de corrección monetaria configurada en Parámetros.</p>
             <ApiForm url="/api/contabilidad/correccion" textoBoton="Procesar corrección monetaria" className="grid grid-cols-2 items-end gap-3">
-              <Campo name="anio" label="Ejercicio" type="number" min={1990} max={2200} defaultValue={hoy.getMonth() === 11 ? hoy.getFullYear() : hoy.getFullYear() - 1} />
+              <Campo name="anio" label="Ejercicio" type="number" min={1990} max={2200} defaultValue={hoy.mes === 12 ? hoy.anio : hoy.anio - 1} />
             </ApiForm>
           </Tarjeta>
         </div>

@@ -5,16 +5,17 @@ import { Badge, Vacio } from "@/components/ui/basicos";
 import { ModalForm } from "@/components/ui/formularios";
 import { Campo, CampoArea } from "@/components/ui/campos";
 import { fmtFechaHora, periodoTexto } from "@/lib/format";
+import { partesLocales } from "@/lib/zona";
 
 export const metadata = { title: "Cierre mensual" };
 
 export default async function Cierre() {
   const u = await requerirPagina("admin.cierre", "admin.cierre_reabrir");
-  const hoy = new Date();
+  const hoy = partesLocales();
   const cierres = await prisma.cierreMensual.findMany({ include: { eventos: { orderBy: { createdAt: "desc" } } } });
   const porClave = new Map(cierres.map((c) => [`${c.anio}-${c.mes}`, c]));
   const periodos: { anio: number; mes: number }[] = [];
-  for (let i = 0; i < 24; i++) { const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1); periodos.push({ anio: d.getFullYear(), mes: d.getMonth() + 1 }); }
+  for (let i = 0; i < 24; i++) { const d = new Date(Date.UTC(hoy.anio, hoy.mes - 1 - i, 1)); periodos.push({ anio: d.getUTCFullYear(), mes: d.getUTCMonth() + 1 }); }
   const usuarios = new Map((await prisma.usuario.findMany({ select: { id: true, nombre: true } })).map((x) => [x.id, x.nombre]));
   const eventos = cierres.flatMap((c) => c.eventos.map((e) => ({ ...e, anio: c.anio, mes: c.mes }))).sort((a, b) => +b.createdAt - +a.createdAt).slice(0, 50);
   return (

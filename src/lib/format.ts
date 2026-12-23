@@ -1,4 +1,6 @@
 // Utilidades de formato compartidas (cliente y servidor).
+import { partesLocales } from "./zona";
+
 const clp = new Intl.NumberFormat("es-CL", { style: "currency", currency: "CLP", maximumFractionDigits: 0 });
 const num = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 3 });
 
@@ -13,14 +15,16 @@ export function fmtFecha(d: Date | string | null | undefined, soloFecha = true):
   if (!d) return "—";
   const x = typeof d === "string" ? new Date(d) : d;
   if (Number.isNaN(x.getTime())) return "—";
-  return soloFecha
-    ? `${pad(x.getUTCDate())}-${pad(x.getUTCMonth() + 1)}-${x.getUTCFullYear()}`
-    : `${pad(x.getDate())}-${pad(x.getMonth() + 1)}-${x.getFullYear()}`;
+  if (soloFecha) return `${pad(x.getUTCDate())}-${pad(x.getUTCMonth() + 1)}-${x.getUTCFullYear()}`;
+  const p = partesLocales(x);
+  return `${pad(p.dia)}-${pad(p.mes)}-${p.anio}`;
 }
 export function fmtFechaHora(d: Date | string | null | undefined): string {
   if (!d) return "—";
   const x = typeof d === "string" ? new Date(d) : d;
-  return `${fmtFecha(x, false)} ${pad(x.getHours())}:${pad(x.getMinutes())}`;
+  if (Number.isNaN(x.getTime())) return "—";
+  const p = partesLocales(x);
+  return `${fmtFecha(x, false)} ${pad(p.hora)}:${pad(p.minuto)}`;
 }
 /** AAAA-MM-DD para inputs type=date (fechas DATE en UTC). */
 export function isoDate(d: Date | string | null | undefined): string {
@@ -29,8 +33,8 @@ export function isoDate(d: Date | string | null | undefined): string {
   return `${x.getUTCFullYear()}-${pad(x.getUTCMonth() + 1)}-${pad(x.getUTCDate())}`;
 }
 export function hoyISO(): string {
-  const x = new Date();
-  return `${x.getFullYear()}-${pad(x.getMonth() + 1)}-${pad(x.getDate())}`;
+  const p = partesLocales();
+  return `${p.anio}-${pad(p.mes)}-${pad(p.dia)}`;
 }
 export const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 export const periodoTexto = (anio: number, mes: number) => `${MESES[mes - 1]} ${anio}`;

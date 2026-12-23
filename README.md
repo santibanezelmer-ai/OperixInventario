@@ -2,7 +2,7 @@
 
 Sistema web institucional de gestión de inventario y activo fijo: bienes con ficha e historial completo, clasificador de 4 niveles con cuentas contables, etiquetas QR/código de barras con lectura por cámara, movimientos con aprobación, depreciación y corrección monetaria con asientos, inventario físico con captura móvil, bodegas de fungibles con kardex, compras con importación de factura electrónica (XML SII), préstamos, mantenciones y garantías, solicitudes en línea, informes Excel/PDF y administración con roles, auditoría y cierre mensual.
 
-Se instala en un servidor Linux propio. No depende de servicios comerciales en la nube (Vercel, Supabase, etc.).
+Se instala en un servidor Linux propio. No depende de servicios comerciales en la nube. Opcionalmente puede correr en Cloudflare Workers con PostgreSQL en Neon: ver [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md).
 
 ## Tecnología
 

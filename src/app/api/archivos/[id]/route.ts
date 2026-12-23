@@ -1,11 +1,8 @@
-import { createReadStream } from "node:fs";
-import { stat } from "node:fs/promises";
-import { Readable } from "node:stream";
 import { prisma } from "@/lib/db";
 import { ruta, idParam } from "@/lib/api";
 import { AppError } from "@/lib/errors";
 import { requerirApi, verificarCentro, type UsuarioSesion } from "@/lib/auth";
-import { rutaAbsoluta, eliminarArchivoFisico } from "@/lib/storage";
+import { eliminarArchivoFisico, leerArchivo, tamanoArchivo } from "@/lib/storage";
 import { auditar } from "@/lib/audit";
 
 async function cargarConAcceso(id: number, u: UsuarioSesion) {
@@ -33,9 +30,8 @@ async function cargarConAcceso(id: number, u: UsuarioSesion) {
 export const GET = ruta(async (req, ctx) => {
   const u = await requerirApi();
   const a = await cargarConAcceso(await idParam(ctx), u);
-  const abs = rutaAbsoluta(a.rutaRelativa);
-  const st = await stat(abs).catch(() => null);
-  if (!st) throw new AppError("El archivo físico no está disponible", 404);
+  const tamano = await tamanoArchivo(a.rutaRelativa);
+  if (tamano === null) throw new AppError("El archivo físico no está disponible", 404);
   const inline = /^(image|video)\//.test(a.mime) || a.mime === "application/pdf";
   const headers: Record<string, string> = {
     "Content-Type": a.mime,
@@ -49,14 +45,12 @@ export const GET = ruta(async (req, ctx) => {
   if (rango) {
     const m = /bytes=(\d*)-(\d*)/.exec(rango);
     let inicio = m?.[1] ? Number(m[1]) : 0;
-    let fin = m?.[2] ? Number(m[2]) : st.size - 1;
-    if (!m?.[1] && m?.[2]) { inicio = st.size - Number(m[2]); fin = st.size - 1; }
-    if (inicio >= st.size || fin >= st.size || inicio > fin) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${st.size}` } });
-    const stream = Readable.toWeb(createReadStream(abs, { start: inicio, end: fin })) as ReadableStream;
-    return new Response(stream, { status: 206, headers: { ...headers, "Content-Range": `bytes ${inicio}-${fin}/${st.size}`, "Content-Length": String(fin - inicio + 1) } });
+    let fin = m?.[2] ? Number(m[2]) : tamano - 1;
+    if (!m?.[1] && m?.[2]) { inicio = tamano - Number(m[2]); fin = tamano - 1; }
+    if (inicio >= tamano || fin >= tamano || inicio > fin) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${tamano}` } });
+    return new Response(await leerArchivo(a.rutaRelativa, inicio, fin), { status: 206, headers: { ...headers, "Content-Range": `bytes ${inicio}-${fin}/${tamano}`, "Content-Length": String(fin - inicio + 1) } });
   }
-  const stream = Readable.toWeb(createReadStream(abs)) as ReadableStream;
-  return new Response(stream, { headers: { ...headers, "Content-Length": String(st.size) } });
+  return new Response(await leerArchivo(a.rutaRelativa, 0, tamano - 1), { headers: { ...headers, "Content-Length": String(tamano) } });
 });
 
 export const DELETE = ruta(async (_req, ctx) => {

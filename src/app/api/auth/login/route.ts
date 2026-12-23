@@ -4,6 +4,7 @@ import { ruta, cuerpo } from "@/lib/api";
 import { AppError } from "@/lib/errors";
 import { crearSesion, hashPassword, verificarPassword, MAX_INTENTOS, MINUTOS_BLOQUEO } from "@/lib/auth";
 import { auditar } from "@/lib/audit";
+import { ZONA } from "@/lib/zona";
 
 const schema = z.object({ email: z.string().trim().toLowerCase().email().max(150), password: z.string().min(1).max(200) });
 let hashFicticio: string | null = null;
@@ -19,7 +20,7 @@ export const POST = ruta(async (req) => {
     throw new AppError("Correo o contraseña incorrectos", 401);
   }
   if (u.bloqueadoHasta && u.bloqueadoHasta > new Date())
-    throw new AppError(`Cuenta bloqueada temporalmente por intentos fallidos. Intente después de las ${u.bloqueadoHasta.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })}.`, 423);
+    throw new AppError(`Cuenta bloqueada temporalmente por intentos fallidos. Intente después de las ${u.bloqueadoHasta.toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", timeZone: ZONA })}.`, 423);
   if (!u.activo) throw new AppError("La cuenta está desactivada. Contacte al administrador.", 403);
   if (!(await verificarPassword(u.passwordHash, password))) {
     const intentos = u.intentosFallidos + 1;

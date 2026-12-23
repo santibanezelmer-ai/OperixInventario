@@ -11,7 +11,7 @@
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
 import ExcelJS from "exceljs";
-import { PrismaClient } from "@prisma/client";
+import { crearPrisma } from "../../src/lib/db";
 import { hoyISO } from "../../src/lib/format";
 
 const BASE = (process.env.OPERIX_URL || "http://localhost:3000").replace(/\/$/, "");
@@ -19,7 +19,7 @@ const DB_URL = process.env.DATABASE_URL || "";
 if (!/test/i.test(new URL(DB_URL.replace(/^postgresql:/, "http:")).pathname)) {
   throw new Error("Las pruebas de integración sólo se ejecutan contra una base cuyo nombre contenga 'test'");
 }
-const db = new PrismaClient({ datasources: { db: { url: DB_URL } } });
+const db = crearPrisma(DB_URL);
 const S = Date.now().toString(36).toUpperCase().slice(-5);
 const ANIO = new Date().getFullYear();
 const MES = new Date().getMonth() + 1;

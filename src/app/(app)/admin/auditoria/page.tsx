@@ -3,6 +3,7 @@ import { requerirPagina } from "@/lib/auth";
 import { Encabezado } from "@/components/ui/encabezado";
 import { Paginacion, Vacio } from "@/components/ui/basicos";
 import { fmtFechaHora } from "@/lib/format";
+import { leerFechaHora } from "@/lib/zona";
 
 export const metadata = { title: "Auditoría" };
 const PP = 50;
@@ -15,7 +16,7 @@ export default async function Auditoria({ searchParams }: { searchParams: Promis
   const where = {
     ...(sp.usuario ? { usuarioId: Number(sp.usuario) } : {}), ...(sp.entidad ? { entidad: sp.entidad } : {}), ...(sp.accion ? { accion: sp.accion } : {}),
     ...(sp.entidadId ? { entidadId: sp.entidadId } : {}), ...(sp.q ? { descripcion: { contains: sp.q, mode: "insensitive" as const } } : {}),
-    ...(sp.desde || sp.hasta ? { createdAt: { ...(sp.desde ? { gte: new Date(`${sp.desde}T00:00:00`) } : {}), ...(sp.hasta ? { lte: new Date(`${sp.hasta}T23:59:59`) } : {}) } } : {}),
+    ...(sp.desde || sp.hasta ? { createdAt: { ...(sp.desde ? { gte: leerFechaHora(`${sp.desde}T00:00:00`) } : {}), ...(sp.hasta ? { lte: leerFechaHora(`${sp.hasta}T23:59:59`) } : {}) } } : {}),
   };
   const [total, filas, usuarios, entidades, acciones] = await Promise.all([
     prisma.auditoria.count({ where }),

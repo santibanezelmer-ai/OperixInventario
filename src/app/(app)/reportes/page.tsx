@@ -5,6 +5,7 @@ import { reportesDisponibles } from "@/lib/reportes";
 import { Encabezado } from "@/components/ui/encabezado";
 import { Vacio } from "@/components/ui/basicos";
 import { etiqueta, MESES, periodoTexto } from "@/lib/format";
+import { partesLocales } from "@/lib/zona";
 
 export const metadata = { title: "Informes" };
 
@@ -27,7 +28,7 @@ export default async function Reportes() {
     prisma.bodega.findMany({ where: { activa: true, ...(sc ? { centroCostoId: sc } : {}) }, orderBy: { nombre: "asc" } }),
     prisma.producto.findMany({ where: { activo: true }, orderBy: { nombre: "asc" }, select: { id: true, codigo: true, nombre: true } }),
   ]);
-  const anioActual = new Date().getFullYear();
+  const anioActual = partesLocales().anio;
 
   const campo = (clave: string, f: string) => {
     const sel = (name: string, label: string, ops: { v: string | number; t: string }[], vacio = "Todos") => (

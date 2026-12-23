@@ -16,7 +16,7 @@ const nextConfig: NextConfig = {
   outputFileTracingExcludes: {
     "/**": [".git/**", ".storage/**", ".dev-db/**", "backups/**", "tests/**", "docs/**", "deploy/**", "scripts/**", "*.md", "tsconfig*", "Dockerfile", "docker-compose.yml"],
   },
-  serverExternalPackages: ["@node-rs/argon2", "exceljs", "jspdf", "jspdf-autotable", "bwip-js", "qrcode"],
+  serverExternalPackages: ["@prisma/client", ".prisma/client", "pg", "exceljs", "jspdf", "jspdf-autotable", "bwip-js", "qrcode"],
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

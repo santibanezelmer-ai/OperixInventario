@@ -2,6 +2,7 @@ import type { Tx } from "./db";
 import { prisma } from "./db";
 import { AppError } from "./errors";
 import { periodoTexto } from "./format";
+import { partesLocales } from "./zona";
 
 /** Impide operar en períodos cerrados (cierre mensual). */
 export async function asegurarPeriodoAbierto(db: Tx | typeof prisma, fecha: Date) {
@@ -15,10 +16,10 @@ export async function asegurarPeriodoAbierto(db: Tx | typeof prisma, fecha: Date
     );
 }
 
-/** Fecha "hoy" como DATE (UTC 00:00) según la hora local del servidor. */
+/** Fecha "hoy" como DATE (UTC 00:00) según la hora local de la institución. */
 export function hoyDate(): Date {
-  const d = new Date();
-  return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const p = partesLocales();
+  return new Date(Date.UTC(p.anio, p.mes - 1, p.dia));
 }
 
 /** Convierte "AAAA-MM-DD" a Date UTC (columnas DATE). */

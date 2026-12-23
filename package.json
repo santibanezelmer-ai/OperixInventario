@@ -12,11 +12,16 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:dev": "wrangler dev --env-file .dev.vars",
+    "cf:deploy": "opennextjs-cloudflare build && wrangler deploy",
     "alertas": "tsx scripts/alertas.ts",
     "test:integracion": "node --env-file-if-exists=.env --import tsx --test --test-concurrency=1 tests/integracion/*.test.ts"
   },
   "dependencies": {
-    "@node-rs/argon2": "^2.2.2",
+    "@noble/hashes": "^2.5.1",
+    "@opennextjs/cloudflare": "^1.21.2",
+    "@prisma/adapter-pg": "^6.19.3",
     "@prisma/client": "^6.19.3",
     "@zxing/browser": "^0.2.1",
     "@zxing/library": "^0.23.0",
@@ -27,15 +32,18 @@
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",
     "lucide-react": "^1.86.0",
-    "next": "16.5.0",
+    "next": "~16.5.2",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
+    "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
@@ -43,7 +51,8 @@
     "prisma": "^6.19.3",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",
-    "typescript": "^5"
+    "typescript": "^5",
+    "wrangler": "^4.177.0"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

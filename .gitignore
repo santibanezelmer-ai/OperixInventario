@@ -22,3 +22,8 @@ deploy/certs/*.key
 
 # resultados de scripts/auditar-db.mjs
 /auditoria-*.json
+
+# Cloudflare
+/.open-next/
+/.wrangler/
+.dev.vars*

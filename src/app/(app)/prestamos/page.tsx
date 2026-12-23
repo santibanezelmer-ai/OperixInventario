@@ -8,6 +8,7 @@ import { ApiButton, ModalForm, CampoCaptura } from "@/components/ui/formularios"
 import { CampoSelect, CampoArea } from "@/components/ui/campos";
 import { fmtFechaHora, hoyISO } from "@/lib/format";
 import { NuevoPrestamo } from "./nuevo-prestamo";
+import { instanteLocal } from "@/lib/zona";
 
 export const metadata = { title: "Préstamos" };
 const PP = 25;
@@ -69,8 +70,8 @@ export default async function Prestamos({ searchParams }: { searchParams: Promis
   if (vista === "agenda") {
     const dia = /^\d{4}-\d{2}-\d{2}$/.test(sp.dia ?? "") ? sp.dia! : hoyISO();
     const [y, m, d] = dia.split("-").map(Number);
-    const ini = new Date(y, m - 1, d), fin = new Date(y, m - 1, d + 1);
-    const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+    const ini = instanteLocal(y, m, d), fin = instanteLocal(y, m, d + 1);
+    const iso = (delta: number) => new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
     const [retiros, devoluciones, atrasados] = await Promise.all([
       prisma.prestamo.findMany({ where: { ...alcance, estado: { in: ["SOLICITADO", "APROBADO", "ENTREGADO"] }, fechaRetiro: { gte: ini, lt: fin } }, include: incl, orderBy: { fechaRetiro: "asc" } }),
       prisma.prestamo.findMany({ where: { ...alcance, estado: { in: ["ENTREGADO", "DEVUELTO"] }, fechaDevolucionPrevista: { gte: ini, lt: fin } }, include: incl, orderBy: { fechaDevolucionPrevista: "asc" } }),
@@ -79,10 +80,10 @@ export default async function Prestamos({ searchParams }: { searchParams: Promis
     contenido = (
       <div className="space-y-4">
         <form className="card card-body flex flex-wrap items-center gap-2">
-          <Link className="btn-secundario btn-sm" href={`/prestamos?dia=${iso(new Date(y, m - 1, d - 1))}`}>← Día anterior</Link>
+          <Link className="btn-secundario btn-sm" href={`/prestamos?dia=${iso(-1)}`}>← Día anterior</Link>
           <input type="date" name="dia" defaultValue={dia} className="input w-44" />
           <button className="btn-secundario btn-sm">Ver</button>
-          <Link className="btn-secundario btn-sm" href={`/prestamos?dia=${iso(new Date(y, m - 1, d + 1))}`}>Día siguiente →</Link>
+          <Link className="btn-secundario btn-sm" href={`/prestamos?dia=${iso(1)}`}>Día siguiente →</Link>
           <Link className="btn-fantasma btn-sm" href="/prestamos">Hoy</Link>
         </form>
         {atrasados.length > 0 && <section className="card border-red-200"><h2 className="border-b border-slate-100 px-5 py-3 font-semibold text-red-700">Préstamos atrasados ({atrasados.length})</h2>{tabla(atrasados, "")}</section>}
