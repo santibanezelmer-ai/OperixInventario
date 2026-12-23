@@ -6,6 +6,9 @@
   "main": "cloudflare/worker.ts",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  // Dirección inicial: https://operix-inventario.<subdominio de la cuenta>.workers.dev
+  "workers_dev": true,
+  "preview_urls": false,
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "operix-inventario" }],
   "r2_buckets": [{ "binding": "ARCHIVOS", "bucket_name": "operix-inventario-archivos" }],
@@ -16,5 +19,7 @@
   // Requiere el plan Workers Paid: el plan gratuito corta cada solicitud a los 10 ms de CPU.
   "limits": { "cpu_ms": 30000 },
   "observability": { "enabled": true },
-  "vars": { "APP_ENV": "production", "TZ": "America/Santiago", "SESSION_HOURS": "8", "MAX_UPLOAD_MB": "25" }
+  "vars": { "APP_ENV": "production", "TZ": "America/Santiago", "SESSION_HOURS": "8", "MAX_UPLOAD_MB": "25", "APP_URL": "https://operix-inventario.santibanez-elmer.workers.dev" },
+  // Sin estos secretos no se puede publicar.
+  "secrets": { "required": ["DATABASE_URL", "CRON_TOKEN"] }
 }

@@ -38,20 +38,30 @@ El navegador consulta las notificaciones cada 5 minutos, sólo con la pestaña v
 
 ## Secretos
 
-Nunca se guardan en el repositorio. Se cargan con `npx wrangler secret put NOMBRE` o en el panel de Cloudflare:
+Nunca se guardan en el repositorio. `wrangler.jsonc` los declara obligatorios: sin ellos no se puede publicar. En la primera publicación se envían junto con el código (`--secrets-file`); después se cambian con `npx wrangler secret put NOMBRE`.
 
-- `DATABASE_URL`: conexión de Neon con **Connection pooling activado** (`-pooler`) y el usuario limitado `operix_app`, no el dueño.
+- `DATABASE_URL`: conexión de Neon con **Connection pooling activado** (`-pooler`) el usuario limitado `operix_app`, no el dueño, y `sslmode=verify-full`.
 - `CRON_TOKEN`: al menos 24 caracteres aleatorios.
 
-`APP_URL` no es secreto: se agrega en `vars` de `wrangler.jsonc` cuando se conozca la dirección definitiva, porque queda impresa en los códigos QR.
+`APP_URL` no es secreto y está en `vars` de `wrangler.jsonc`. **Queda impresa en los códigos QR:** defina la dirección definitiva antes de imprimir etiquetas. Si más adelante se usa un dominio propio, mantenga activa la dirección `workers.dev` para que las etiquetas anteriores sigan funcionando.
 
 Las migraciones usan la conexión **directa**, sin `-pooler`, y el usuario dueño, y se ejecutan con `npx prisma migrate deploy` antes de publicar una versión que las necesite.
 
-**Pendiente en Neon:** la migración `20261223120000_seguridad_ingreso_auditoria` y `scripts/rol-aplicacion.sql`. Sin la migración, esta versión no permite ingresar. Los pasos están en [SEGURIDAD.md](SEGURIDAD.md).
+Neon está al día con las migraciones de esta rama (23 de diciembre de 2026). Vea [SEGURIDAD.md](SEGURIDAD.md).
 
 ## Probar y publicar
 
 `npm run cf:build` compila. `npm run cf:dev` corre el Worker en el equipo con las variables de `.dev.vars` y un R2 simulado. `npm run cf:deploy` **publica**.
+
+### Primera publicación
+
+1. Activar Workers Paid y R2 en la cuenta.
+2. Crear el bucket, sin acceso público: `npx wrangler r2 bucket create operix-inventario-archivos --location enam`.
+3. `npm run cf:build` y `npx wrangler deploy --secrets-file ARCHIVO`, con un archivo fuera del repositorio que se borra al terminar.
+4. Comprobar ingreso, cambio de la contraseña temporal, carga y descarga de un adjunto, y la CPU y memoria en el panel.
+5. Definir en Cloudflare un límite de gasto de Workers.
+
+Para volver atrás: `npx wrangler rollback`. No revierte la base de datos.
 
 ## Diferencias que conviene conocer
 

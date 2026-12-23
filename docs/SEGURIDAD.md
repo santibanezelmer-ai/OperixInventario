@@ -1,6 +1,6 @@
 # Informe de seguridad — diciembre de 2026
 
-Cambios hechos en la rama `claude/exciting-lovelace-xkbuy1`. **Nada está publicado.** La migración y el usuario limitado se probaron sólo en bases locales; en Neon siguen pendientes.
+Cambios hechos en la rama `claude/exciting-lovelace-xkbuy1`. **La aplicación no está publicada.** La base de Neon ya tiene la migración y el usuario limitado.
 
 ## Qué cambió
 
@@ -59,32 +59,26 @@ Cambios hechos en la rama `claude/exciting-lovelace-xkbuy1`. **Nada está public
 
 Se conservan las 94 claves foráneas y las 21 restricciones CHECK. El esquema no usa políticas RLS: la autorización por rol y centro de costo se valida en el servidor, y no se modificó.
 
-## Pasos antes de publicar (requieren autorización)
+## Estado en Neon
 
-El orden importa: **sin la migración, nadie puede ingresar con esta versión.**
+El 23 de diciembre de 2026 se aplicó la migración y se creó `operix_app`, después de un snapshot (`antes-seguridad-20261223`) y un volcado. Los registros de auditoría previos quedaron idénticos. Se rotó también la contraseña del dueño.
 
-1. Respaldar Neon (`docs/RESPALDOS.md`).
-2. Con el usuario dueño y la conexión directa: `npx prisma migrate deploy`.
-3. Con el mismo usuario, ejecutar `scripts/rol-aplicacion.sql` y asignar una contraseña a `operix_app` en una sesión aparte.
-4. Cargar en Cloudflare `DATABASE_URL` con `operix_app` y la conexión `-pooler`.
-
-Después de cada migración que agregue tablas se repite el paso 3, sin cambiar la contraseña.
+Después de cada migración que agregue tablas, el dueño vuelve a ejecutar `scripts/rol-aplicacion.sql`; la contraseña de `operix_app` no cambia. El orden importa: si se publica una versión antes que su migración, el ingreso puede fallar.
 
 ## Pruebas
 
-| Conjunto | Node.js | Workers (`workerd` local) |
-|---|---|---|
-| Integración existente (73) | 73 correctas | 73 correctas |
-| Integración de seguridad (25) | 25 correctas | 25 correctas |
-| Unitarias (24, de ellas 7 nuevas) | 24 correctas | No aplica |
+| Conjunto | Node.js, PostgreSQL 17.12 local | Workers, PostgreSQL 17.12 local | Workers, Neon (17.12, pooler) |
+|---|---|---|---|
+| Integración existente (73) | 73 correctas | 73 correctas | 73 correctas |
+| Integración de seguridad (25) | 25 correctas | 25 correctas | 25 correctas |
+| Unitarias (24) | 24 correctas | No aplica | No aplica |
 
-La aplicación corrió con el usuario `operix_app` en ambos casos, sobre PostgreSQL 16 local; Neon usa la versión 17. Para repetirlas, use una base vacía cuyo nombre contenga `test`, aplique migraciones, seed y `scripts/rol-aplicacion.sql`, y ejecute `npm test` y `npm run test:integracion`.
+La aplicación corrió siempre con `operix_app`, y Workers es `workerd` local, no la red de Cloudflare. En Neon se usó una base temporal, ya eliminada. También se comprobó que Workers valida el certificado TLS de PostgreSQL y rechaza uno no confiable. Para repetirlas, use una base vacía cuyo nombre contenga `test`, aplique migraciones, seed y `scripts/rol-aplicacion.sql`, indique la conexión de `operix_app` en `APP_DATABASE_URL` y ejecute `npm test` y `npm run test:integracion`.
 
 ## Riesgos pendientes
 
 | Riesgo | Nivel | Qué falta |
 |---|---|---|
-| Migración y `operix_app` sin aplicar en Neon | Alto si se publica sin ellos | Los pasos anteriores |
 | Respaldos externos sin automatizar y restauración nunca ensayada | Medio | Elegir destino y hacer el ensayo de `docs/RESPALDOS.md` |
 | Sin segundo factor de autenticación | Medio | Desarrollo aparte; prioritario para administradores |
 | Ataque desde muchas direcciones contra una cuenta | Bajo | Puede hacer esperar hasta una hora a su dueño, sólo en un equipo nuevo; el administrador lo levanta. Un desafío como Turnstile lo reduciría |

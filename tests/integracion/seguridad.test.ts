@@ -1,6 +1,7 @@
 /**
  * Pruebas de las correcciones de seguridad (docs/SEGURIDAD.md). Mismos requisitos que sistema.test.ts.
- * Las de privilegios usan el rol operix_app: aplique antes scripts/rol-aplicacion.sql en la base de pruebas.
+ * Las de privilegios se conectan como operix_app: aplique antes scripts/rol-aplicacion.sql en la base de pruebas
+ * e indique esa conexión en APP_DATABASE_URL.
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -12,6 +13,7 @@ const BASE = (process.env.OPERIX_URL || "http://localhost:3000").replace(/\/$/, 
 const DB_URL = process.env.DATABASE_URL || "";
 if (!/test/i.test(new URL(DB_URL.replace(/^postgresql:/, "http:")).pathname)) throw new Error("Sólo contra una base cuyo nombre contenga 'test'");
 const db = crearPrisma(DB_URL);
+const app = process.env.APP_DATABASE_URL ? crearPrisma(process.env.APP_DATABASE_URL) : null;
 const S = Date.now().toString(36);
 const TMP = `Temporal${S}9A`, DEF = `Definitiva${S}7B`;
 const nuevaIp = () => `10.${randomInt(256)}.${randomInt(256)}.${randomInt(1, 255)}`;
@@ -47,7 +49,7 @@ before(async () => {
   admin = ses(await entrar(process.env.ADMIN_EMAIL!, process.env.ADMIN_INITIAL_PASSWORD!));
   rolId = (await db.rol.findUniqueOrThrow({ where: { codigo: "CONSULTA" } })).id;
 });
-after(async () => { await db.$disconnect(); });
+after(async () => { await db.$disconnect(); await app?.$disconnect(); });
 
 test("sesiones", async (t) => {
   await t.test("cambiar la contraseña cierra todas las sesiones y renueva el token actual", async () => {
@@ -200,8 +202,8 @@ test("notificaciones", async (t) => {
 
 class Revertir extends Error {}
 /** Ejecuta algo que debe fallar, sin dejar rastro aunque no falle. */
-const rechaza = (sql: string, patron: RegExp, antes: string[] = []) => assert.rejects(
-  db.$transaction(async (tx: Tx) => { for (const a of antes) await tx.$executeRawUnsafe(a); await tx.$executeRawUnsafe(sql); throw new Revertir("se permitió"); }), patron, sql);
+const rechaza = (sql: string, patron: RegExp, cliente = db) => assert.rejects(
+  cliente.$transaction(async (tx: Tx) => { await tx.$executeRawUnsafe(sql); throw new Revertir("se permitió"); }), patron, sql);
 
 test("PostgreSQL: auditoría inalterable y privilegios mínimos", async (t) => {
   const inmutable = /sólo inserción/;
@@ -210,17 +212,19 @@ test("PostgreSQL: auditoría inalterable y privilegios mínimos", async (t) => {
     const g = await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int n FROM pg_trigger WHERE tgenabled = 'A' AND NOT tgisinternal`;
     assert.equal(g[0].n, 4, "disparadores siempre activos");
   });
-  const existe = (await db.$queryRaw<unknown[]>`SELECT 1 FROM pg_roles WHERE rolname = 'operix_app'`).length > 0;
-  const o = { skip: existe ? false : "falta aplicar scripts/rol-aplicacion.sql" };
+  const o = { skip: app ? false : "falta APP_DATABASE_URL" };
   await t.test("operix_app no puede alterar historiales, estructura ni controles", o, async () => {
-    const como = ["SET LOCAL ROLE operix_app"];
+    const [yo] = await app!.$queryRaw<{ u: string; base: string; n: number }[]>`SELECT current_user::text u, current_database()::text base, (SELECT count(*)::int FROM auditoria) n`;
+    assert.equal(yo.u, "operix_app");
+    assert.equal(yo.base, new URL(DB_URL.replace(/^postgresql:/, "http:")).pathname.slice(1));
+    assert.ok(yo.n > 0, "sí puede consultar la auditoría");
     const no = /permission denied|must be owner|must be able to/i;
     for (const s of [
       "UPDATE auditoria SET accion = 'X'", "DELETE FROM auditoria", "TRUNCATE auditoria", "DELETE FROM movimientos_activo", "UPDATE kardex SET id = id",
       "ALTER TABLE auditoria DISABLE TRIGGER ALL", "DROP TRIGGER trg_auditoria_inmutable ON auditoria", "DROP TABLE sesiones", "ALTER TABLE stock_bodega DROP CONSTRAINT chk_stock_no_negativo",
       "CREATE TABLE intrusa (id int)", "CREATE OR REPLACE FUNCTION operix_auditoria_inmutable() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'",
       "SELECT * FROM _prisma_migrations", "CREATE ROLE intruso", "SET LOCAL session_replication_role = replica",
-    ]) await rechaza(s, no, como);
+    ]) await rechaza(s, no, app!);
   });
   await t.test("operix_app no tiene atributos de administración ni omite RLS", o, async () => {
     const [r] = await db.$queryRaw<Record<string, boolean>[]>`SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, rolreplication, rolinherit FROM pg_roles WHERE rolname = 'operix_app'`;
