@@ -1,19 +1,26 @@
 import { asegurarPeriodoAbierto } from "./periodos";
 import { Prisma, type Tx } from "./db";
 import { AppError } from "./errors";
-import { auditar } from "./audit";
-import { folio } from "./correlativos";
+import type { Activo } from "@prisma/client";
+import { auditarLote } from "./audit";
+import { formatoFolio, siguiente } from "./correlativos";
+import { insertarLote, porLotes } from "./lotes";
 import { parametro } from "./parametros";
 import type { UsuarioSesion } from "./auth";
 
-export async function generarCodigoActivo(tx: Tx): Promise<string> {
+/** Reserva códigos internos consecutivos, saltando los ya registrados y los `reservados` por el mismo lote. */
+export async function generarCodigosActivo(tx: Tx, cuantos: number, reservados: Set<string> = new Set()): Promise<string[]> {
   const prefijo = ((await parametro("activos.prefijo")) || "ACT").toUpperCase();
-  // Evita colisión con códigos ingresados manualmente.
-  for (let i = 0; i < 50; i++) {
-    const c = await folio(tx, `ACTIVO_${prefijo}`, prefijo, 6);
-    if (!(await tx.activo.findUnique({ where: { codigo: c }, select: { id: true } }))) return c;
+  const libres: string[] = [];
+  for (let i = 0; i < 50 && libres.length < cuantos; i++) {
+    const n = cuantos - libres.length;
+    const ultimo = await siguiente(tx, `ACTIVO_${prefijo}`, n);
+    const tramo = Array.from({ length: n }, (_, k) => formatoFolio(prefijo, ultimo - n + 1 + k));
+    const usados = new Set((await tx.activo.findMany({ where: { codigo: { in: tramo } }, select: { codigo: true } })).map((a) => a.codigo));
+    libres.push(...tramo.filter((c) => !usados.has(c) && !reservados.has(c)));
   }
-  throw new AppError("No fue posible generar un código único", 500);
+  if (libres.length < cuantos) throw new AppError("No fue posible generar un código único", 500);
+  return libres;
 }
 
 /** Valida la clasificación (nivel 4) y obtiene la vida útil por defecto. */
@@ -77,33 +84,49 @@ export interface DatosActivo {
   observaciones?: string | null;
 }
 
-export async function crearActivo(tx: Tx, d: DatosActivo, u: UsuarioSesion, origen = "registro manual") {
-  // Cierre mensual: no se registran altas con fecha en un período cerrado.
-  await asegurarPeriodoAbierto(tx, d.fechaAdquisicion);
-  const { clasificacion, vidaUtilDefecto } = await validarClasificacion(tx, d.clasificacionId);
-  await validarAsignacion(tx, d.centroCostoId, d.ubicacionId, d.responsableId);
-  const vida = d.vidaUtilMeses ?? vidaUtilDefecto;
-  if (!vida || vida <= 0) throw new AppError("Indique la vida útil en meses (la clasificación no define una por defecto)");
-  if ((d.valorResidual ?? 0) > d.valorAdquisicion) throw new AppError("El valor residual no puede superar el valor de adquisición");
-  if ((d.depreciacionAcumulada ?? 0) > d.valorAdquisicion - (d.valorResidual ?? 0))
-    throw new AppError("La depreciación acumulada inicial excede el monto depreciable");
-  const codigo = d.codigo?.trim().toUpperCase() || (await generarCodigoActivo(tx));
-  const a = await tx.activo.create({
-    data: {
-      codigo, descripcion: d.descripcion, marca: d.marca, modelo: d.modelo, serie: d.serie,
+/** Alta de uno o más bienes, con su historial y auditoría. Las validaciones repetidas se consultan una sola vez. `alCrear` recibe los bienes por tramos. */
+export async function crearActivos(tx: Tx, lista: (DatosActivo & { origen: string })[], u: UsuarioSesion, alCrear?: (as: Activo[]) => void) {
+  const memo = new Map<string, Promise<unknown>>();
+  const unaVez = <T>(k: string, f: () => Promise<T>) => { if (!memo.has(k)) memo.set(k, f()); return memo.get(k) as Promise<T>; };
+  const filas: Prisma.ActivoCreateManyInput[] = [];
+  const sinCodigo = lista.filter((d) => !d.codigo?.trim()).length;
+  for (const d of lista) {
+    // Cierre mensual: no se registran altas con fecha en un período cerrado.
+    await unaVez(`p${d.fechaAdquisicion.toISOString().slice(0, 7)}`, () => asegurarPeriodoAbierto(tx, d.fechaAdquisicion));
+    const { clasificacion, vidaUtilDefecto } = await unaVez(`c${d.clasificacionId}`, () => validarClasificacion(tx, d.clasificacionId));
+    await unaVez(`a${d.centroCostoId}|${d.ubicacionId}|${d.responsableId}`, () => validarAsignacion(tx, d.centroCostoId, d.ubicacionId, d.responsableId));
+    const vida = d.vidaUtilMeses ?? vidaUtilDefecto;
+    if (!vida || vida <= 0) throw new AppError("Indique la vida útil en meses (la clasificación no define una por defecto)");
+    if ((d.valorResidual ?? 0) > d.valorAdquisicion) throw new AppError("El valor residual no puede superar el valor de adquisición");
+    if ((d.depreciacionAcumulada ?? 0) > d.valorAdquisicion - (d.valorResidual ?? 0))
+      throw new AppError("La depreciación acumulada inicial excede el monto depreciable");
+    filas.push({
+      codigo: d.codigo?.trim().toUpperCase() ?? "", descripcion: d.descripcion, marca: d.marca, modelo: d.modelo, serie: d.serie,
       clasificacionId: d.clasificacionId, proveedorId: d.proveedorId, documentoId: d.documentoId, documentoLineaId: d.documentoLineaId,
-      fechaAdquisicion: d.fechaAdquisicion, valorAdquisicion: new Prisma.Decimal(d.valorAdquisicion),
-      valorActualizado: new Prisma.Decimal(d.valorAdquisicion), valorResidual: new Prisma.Decimal(d.valorResidual ?? 0),
-      depreciacionAcumulada: new Prisma.Decimal(d.depreciacionAcumulada ?? 0), vidaUtilMeses: vida,
+      fechaAdquisicion: d.fechaAdquisicion, valorAdquisicion: d.valorAdquisicion,
+      valorActualizado: d.valorAdquisicion, valorResidual: d.valorResidual ?? 0,
+      depreciacionAcumulada: d.depreciacionAcumulada ?? 0, vidaUtilMeses: vida,
       depreciable: d.depreciable ?? clasificacion.depreciable, centroCostoId: d.centroCostoId, ubicacionId: d.ubicacionId,
       responsableId: d.responsableId, estadoConservacion: d.estadoConservacion ?? "BUENO", prestable: d.prestable ?? false,
       observaciones: d.observaciones, creadoPorId: u.id,
-    },
-  });
-  await registrarMovimiento(tx, {
-    activoId: a.id, tipo: "ALTA", centroDestinoId: a.centroCostoId, ubicacionDestinoId: a.ubicacionId,
-    responsableDestinoId: a.responsableId, usuarioId: u.id, detalle: `Alta por ${origen}`,
-  });
-  await auditar(tx, u, "CREAR", "Activo", a.id, `Alta del bien ${a.codigo} — ${a.descripcion}`, null, a);
-  return a;
+    });
+  }
+  if (sinCodigo) { const codigos = await generarCodigosActivo(tx, sinCodigo, new Set(filas.map((f) => f.codigo))); for (const f of filas) if (!f.codigo) f.codigo = codigos.shift()!; }
+  const origen = new Map(filas.map((f, i) => [f.codigo, lista[i].origen]));
+  await porLotes(filas, async (l) => {
+    const ahora = new Date();
+    const as = await insertarLote<Activo>(tx, "activos", l.map((f) => ({ ...f, updatedAt: ahora })));
+    await insertarLote(tx, "movimientos_activo", as.map((a) => ({
+      activoId: a.id, tipo: "ALTA", centroDestinoId: a.centroCostoId, ubicacionDestinoId: a.ubicacionId,
+      responsableDestinoId: a.responsableId, usuarioId: u.id, detalle: `Alta por ${origen.get(a.codigo)}`,
+    })));
+    await auditarLote(tx, u, as.map((a) => ({ accion: "CREAR", entidad: "Activo", entidadId: a.id, descripcion: `Alta del bien ${a.codigo} — ${a.descripcion}`, despues: a })));
+    alCrear?.(as);
+  }, 250);
+}
+
+export async function crearActivo(tx: Tx, d: DatosActivo, u: UsuarioSesion, origen = "registro manual") {
+  let creado!: Activo;
+  await crearActivos(tx, [{ ...d, origen }], u, ([a]) => { creado = a; });
+  return creado;
 }

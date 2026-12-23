@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { Package, Archive, Handshake, Boxes, AlertTriangle, TrendingDown, ClipboardList, Wallet } from "lucide-react";
 import { prisma, Prisma } from "@/lib/db";
 import { requerirPagina, tiene } from "@/lib/auth";

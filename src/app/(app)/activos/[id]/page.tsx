@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { notFound } from "next/navigation";
 import { Pencil, QrCode, ArrowLeftRight, Archive, Handshake, Wrench, MessageSquare } from "lucide-react";
 import { prisma } from "@/lib/db";

@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { useState } from "react";
 import { Escaner } from "@/components/escaner/escaner";
 import { llamarApi } from "@/components/ui/api-client";

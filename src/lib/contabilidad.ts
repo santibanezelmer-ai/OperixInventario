@@ -6,6 +6,7 @@ import { siguiente } from "./correlativos";
 import { parametro } from "./parametros";
 import { cuotaMensual, correccionMonetaria, type ModoInicio } from "./calculos";
 import { periodoTexto, toNum } from "./format";
+import { actualizarValores, insertarLote, porLotes } from "./lotes";
 import type { UsuarioSesion } from "./auth";
 
 const D = (n: number) => new Prisma.Decimal(n);
@@ -74,6 +75,15 @@ async function crearAsiento(
   });
 }
 
+/** Graba el detalle por bien y traspasa los valores nuevos a cada uno. */
+async function guardarDetalles(tx: Tx, detalles: Prisma.ProcesoDetalleCreateManyInput[]) {
+  await porLotes(detalles, (l) => insertarLote(tx, "procesos_detalle", l));
+  await actualizarValores(tx, detalles.map((d) => ({
+    id: d.activoId, depreciacionAcumulada: d.depAcumNueva as Prisma.Decimal,
+    valorActualizado: String(d.valorActNuevo) === String(d.valorActAnterior) ? null : (d.valorActNuevo as Prisma.Decimal),
+  })));
+}
+
 // ---------------------------------------------------------------------------
 // DEPRECIACIÓN MENSUAL
 // ---------------------------------------------------------------------------
@@ -124,20 +134,19 @@ export async function procesarDepreciacion(anio: number, mes: number, u: Usuario
       data: { tipo: "DEPRECIACION", anio, mes, totalMonto: D(total), totalActivos: calculos.length, ejecutadoPorId: u.id },
     });
     const lineas: LineaAsiento[] = [];
+    const detalles: Prisma.ProcesoDetalleCreateManyInput[] = [];
     for (const { a, cuota } of calculos) {
       const anterior = toNum(a.depreciacionAcumulada);
       const nueva = anterior + cuota;
-      await tx.procesoDetalle.create({
-        data: {
-          procesoId: proceso.id, activoId: a.id, valorBase: a.valorActualizado, monto: D(cuota),
-          depAcumAnterior: D(anterior), depAcumNueva: D(nueva), valorActAnterior: a.valorActualizado, valorActNuevo: a.valorActualizado,
-        },
+      detalles.push({
+        procesoId: proceso.id, activoId: a.id, valorBase: a.valorActualizado, monto: D(cuota),
+        depAcumAnterior: D(anterior), depAcumNueva: D(nueva), valorActAnterior: a.valorActualizado, valorActNuevo: a.valorActualizado,
       });
-      await tx.activo.update({ where: { id: a.id }, data: { depreciacionAcumulada: D(nueva) } });
       const r = cuentas(a.clasificacionId);
       lineas.push({ cuentaId: r.gastoDep!, centroCostoId: a.centroCostoId, debe: cuota, haber: 0, glosa: "Gasto por depreciación" });
       lineas.push({ cuentaId: r.depAcum!, centroCostoId: a.centroCostoId, debe: 0, haber: cuota, glosa: "Depreciación acumulada" });
     }
+    await guardarDetalles(tx, detalles);
     await crearAsiento(tx, { fecha, tipo: "DEPRECIACION", glosa: `Depreciación ${periodoTexto(anio, mes)}`, procesoId: proceso.id, usuarioId: u.id }, lineas);
     await auditar(tx, u, "PROCESAR", "ProcesoContable", proceso.id, `Depreciación ${periodoTexto(anio, mes)}: ${calculos.length} bienes, total ${total}`);
     return proceso;
@@ -199,22 +208,21 @@ export async function procesarCorreccion(anio: number, u: UsuarioSesion) {
       data: { tipo: "CORRECCION_MONETARIA", anio, mes: 12, totalMonto: D(total), totalActivos: calc.length, ejecutadoPorId: u.id },
     });
     const lineas: LineaAsiento[] = [];
+    const detalles: Prisma.ProcesoDetalleCreateManyInput[] = [];
     for (const c of calc) {
       const vAnt = toNum(c.a.valorActualizado);
       const dAnt = toNum(c.a.depreciacionAcumulada);
-      await tx.procesoDetalle.create({
-        data: {
-          procesoId: proceso.id, activoId: c.a.id, valorBase: D(vAnt), porcentaje: D(c.p), monto: D(c.monto), ajusteDepAcum: D(c.ajusteDep),
-          depAcumAnterior: D(dAnt), depAcumNueva: D(dAnt + c.ajusteDep), valorActAnterior: D(vAnt), valorActNuevo: D(vAnt + c.monto),
-        },
+      detalles.push({
+        procesoId: proceso.id, activoId: c.a.id, valorBase: D(vAnt), porcentaje: D(c.p), monto: D(c.monto), ajusteDepAcum: D(c.ajusteDep),
+        depAcumAnterior: D(dAnt), depAcumNueva: D(dAnt + c.ajusteDep), valorActAnterior: D(vAnt), valorActNuevo: D(vAnt + c.monto),
       });
-      await tx.activo.update({ where: { id: c.a.id }, data: { valorActualizado: D(vAnt + c.monto), depreciacionAcumulada: D(dAnt + c.ajusteDep) } });
       const r = cuentas(c.a.clasificacionId);
       lineas.push({ cuentaId: r.activo!, centroCostoId: c.a.centroCostoId, debe: c.monto, haber: 0 });
       lineas.push({ cuentaId: cuentaCM, centroCostoId: c.a.centroCostoId, debe: 0, haber: c.monto });
       lineas.push({ cuentaId: cuentaCM, centroCostoId: c.a.centroCostoId, debe: c.ajusteDep, haber: 0 });
       lineas.push({ cuentaId: r.depAcum!, centroCostoId: c.a.centroCostoId, debe: 0, haber: c.ajusteDep });
     }
+    await guardarDetalles(tx, detalles);
     await crearAsiento(tx, { fecha, tipo: "CORRECCION_MONETARIA", glosa: `Corrección monetaria ejercicio ${anio}`, procesoId: proceso.id, usuarioId: u.id }, lineas);
     await auditar(tx, u, "PROCESAR", "ProcesoContable", proceso.id, `Corrección monetaria ${anio}: ${calc.length} bienes, total ${total}`);
     return proceso;
@@ -231,9 +239,7 @@ export async function anularProceso(id: number, u: UsuarioSesion) {
       where: { estado: "PROCESADO", id: { not: p.id }, OR: [{ anio: { gt: p.anio } }, { anio: p.anio, mes: { gt: p.mes } }] },
     });
     if (posterior) throw new AppError("Sólo puede anularse el último proceso contable vigente", 409);
-    for (const d of p.detalles) {
-      await tx.activo.update({ where: { id: d.activoId }, data: { depreciacionAcumulada: d.depAcumAnterior, valorActualizado: d.valorActAnterior } });
-    }
+    await actualizarValores(tx, p.detalles.map((d) => ({ id: d.activoId, depreciacionAcumulada: d.depAcumAnterior, valorActualizado: d.valorActAnterior })));
     await tx.procesoContable.update({ where: { id }, data: { estado: "ANULADO", anuladoPorId: u.id, fechaAnulacion: new Date() } });
     await tx.asientoContable.updateMany({ where: { procesoId: id }, data: { anulado: true } });
     await auditar(tx, u, "ANULAR", "ProcesoContable", id, `Anulación de ${p.tipo} ${periodoTexto(p.anio, p.mes)}`);

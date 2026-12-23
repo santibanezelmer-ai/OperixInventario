@@ -83,35 +83,31 @@ export const getUsuario = cache(async (): Promise<UsuarioSesion | null> => {
   const token = jar.get(COOKIE_SESION)?.value;
   if (!token) return null;
   const id = sha256(token);
-  const s = await prisma.sesion.findUnique({
-    where: { id },
-    include: {
-      usuario: {
-        include: {
-          rol: { include: { permisos: { include: { permiso: true } } } },
-          centros: true,
-        },
-      },
-    },
-  });
-  if (!s || s.expiraEn < new Date() || !s.usuario.activo) {
+  // Una sola consulta: se ejecuta en cada página y la base puede estar lejos del servidor.
+  const [s] = await prisma.$queryRaw<{ vigente: boolean; por_renovar: boolean; id: number; nombre: string; email: string; rol_codigo: string; rol_nombre: string; cambiar: boolean; permisos: string[]; centros: number[] }[]>`
+    SELECT (s.expira_en > (now() AT TIME ZONE 'UTC') AND u.activo) AS vigente,
+           s.expira_en < (now() AT TIME ZONE 'UTC') + make_interval(mins => ${Math.round(HORAS * 30)}::int) AS por_renovar,
+           u.id, u.nombre, u.email, r.codigo AS rol_codigo, r.nombre AS rol_nombre, u.debe_cambiar_clave AS cambiar,
+           ARRAY(SELECT p.codigo::text FROM roles_permisos rp JOIN permisos p ON p.id = rp.permiso_id WHERE rp.rol_id = u.rol_id) AS permisos,
+           ARRAY(SELECT c.centro_costo_id FROM usuarios_centros_costo c WHERE c.usuario_id = u.id) AS centros
+    FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id JOIN roles r ON r.id = u.rol_id WHERE s.id = ${id}`;
+  if (!s?.vigente) {
     if (s) await prisma.sesion.delete({ where: { id } }).catch(() => {});
     return null;
   }
   // Expiración deslizante: renueva si queda menos de la mitad del tiempo.
-  if (s.expiraEn.getTime() - Date.now() < (HORAS * 3600_000) / 2) {
+  if (s.por_renovar) {
     await prisma.sesion.update({ where: { id }, data: { expiraEn: new Date(Date.now() + HORAS * 3600_000) } });
   }
-  const permisos = s.usuario.rol.permisos.map((rp) => rp.permiso.codigo);
   return {
-    id: s.usuario.id,
-    nombre: s.usuario.nombre,
-    email: s.usuario.email,
-    rolCodigo: s.usuario.rol.codigo,
-    rolNombre: s.usuario.rol.nombre,
-    permisos,
-    centros: permisos.includes("acceso.global") ? null : s.usuario.centros.map((c) => c.centroCostoId),
-    debeCambiarClave: s.usuario.debeCambiarClave,
+    id: s.id,
+    nombre: s.nombre,
+    email: s.email,
+    rolCodigo: s.rol_codigo,
+    rolNombre: s.rol_nombre,
+    permisos: s.permisos,
+    centros: s.permisos.includes("acceso.global") ? null : s.centros,
+    debeCambiarClave: s.cambiar,
   };
 });
 

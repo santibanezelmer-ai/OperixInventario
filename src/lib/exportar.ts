@@ -1,6 +1,8 @@
-import ExcelJS from "exceljs";
 import { jsPDF } from "jspdf";
 import { autoTable } from "jspdf-autotable";
+import { EN_WORKERS } from "./plataforma";
+import { ESTILO, escribirXlsx, serieExcel, type Celda, type Hoja } from "./xlsx-escritor";
+import { partesLocales } from "./zona";
 import { fmtCLP, fmtFecha, fmtFechaHora, fmtNum } from "./format";
 
 export type TipoColumna = "texto" | "monto" | "numero" | "fecha" | "fechaHora";
@@ -26,54 +28,47 @@ const valorPdf = (v: unknown, t: TipoColumna = "texto") => {
   if (t === "fechaHora") return fmtFechaHora(v as Date);
   return String(v);
 };
-const valorXlsx = (v: unknown, t: TipoColumna = "texto") => {
-  if (v === null || v === undefined || v === "") return null;
-  if (t === "monto" || t === "numero") return Number(v);
-  if (t === "fecha") { const d = v as Date; return new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()); }
-  if (t === "fechaHora") return v as Date;
-  return String(v);
+const celdaXlsx = (v: unknown, t: TipoColumna = "texto"): Celda => {
+  if (v === null || v === undefined || v === "") return { v: null };
+  if (t === "monto" || t === "numero") return { v: Number(v), s: ESTILO[t] };
+  if (t === "fecha") return { v: serieExcel(new Date(v as Date).setUTCHours(0, 0, 0, 0)), s: ESTILO.fecha };
+  // Excel no maneja zonas horarias: se escribe la hora local de la institución, igual que en pantalla y en el PDF.
+  if (t === "fechaHora") { const p = partesLocales(new Date(v as Date)); return { v: serieExcel(Date.UTC(p.anio, p.mes - 1, p.dia, p.hora, p.minuto, p.segundo)), s: ESTILO.fechaHora }; }
+  return { v: String(v) };
 };
 const totalesDe = (r: { columnas: Columna[]; filas: Record<string, unknown>[] }, claves?: string[]) =>
   claves?.length ? Object.fromEntries(claves.map((k) => [k, r.filas.reduce((s, f) => s + (Number(f[k]) || 0), 0)])) : null;
 
-function hoja(wb: ExcelJS.Workbook, nombre: string, titulo: string, subtitulo: string | undefined, cab: Cabecera, columnas: Columna[], filas: Record<string, unknown>[], totales?: string[]) {
-  const ws = wb.addWorksheet(nombre.slice(0, 31).replace(/[\\/?*[\]:]/g, " "), { views: [{ state: "frozen", ySplit: 5 }] });
-  ws.addRow([cab.institucion]).font = { bold: true, size: 12 };
-  ws.addRow([titulo]).font = { bold: true, size: 14 };
-  ws.addRow([subtitulo ?? ""]);
-  ws.addRow([`Generado el ${fmtFechaHora(new Date())} por ${cab.usuario} · ${filas.length} registro(s)`]).font = { italic: true, size: 9, color: { argb: "FF64748B" } };
-  const h = ws.addRow(columnas.map((c) => c.titulo));
-  h.eachCell((c) => { c.font = { bold: true, color: { argb: "FFFFFFFF" } }; c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E40AF" } }; c.alignment = { vertical: "middle", wrapText: true }; });
-  for (const f of filas) ws.addRow(columnas.map((c) => valorXlsx(f[c.clave], c.tipo)));
+const ANCHO: Partial<Record<TipoColumna, number>> = { monto: 16, fecha: 12, fechaHora: 17, numero: 12 };
+function hoja(titulo: string, subtitulo: string | undefined, cab: Cabecera, columnas: Columna[], filas: Record<string, unknown>[], totales?: string[]): Hoja {
   const tot = totalesDe({ columnas, filas }, totales);
-  if (tot) {
-    const r = ws.addRow(columnas.map((c, i) => (c.clave in tot ? tot[c.clave] : i === 0 ? "TOTAL" : null)));
-    r.font = { bold: true };
-  }
-  columnas.forEach((c, i) => {
-    const col = ws.getColumn(i + 1);
-    col.width = c.ancho ?? (c.tipo === "monto" ? 16 : c.tipo === "fecha" ? 12 : c.tipo === "fechaHora" ? 17 : c.tipo === "numero" ? 12 : 28);
-    if (c.tipo === "monto") col.numFmt = '"$"#,##0;[Red]-"$"#,##0';
-    if (c.tipo === "numero") col.numFmt = "#,##0.###";
-    if (c.tipo === "fecha") col.numFmt = "dd-mm-yyyy";
-    if (c.tipo === "fechaHora") col.numFmt = "dd-mm-yyyy hh:mm";
-  });
-  if (filas.length) ws.autoFilter = { from: { row: 5, column: 1 }, to: { row: 5 + filas.length, column: columnas.length } };
+  return {
+    nombre: titulo, inmovilizar: 5, anchos: columnas.map((c) => c.ancho ?? ANCHO[c.tipo ?? "texto"] ?? 28),
+    filtro: filas.length ? { fila: 5, ultima: 5 + filas.length } : undefined,
+    *filas() {
+      yield [{ v: cab.institucion, s: ESTILO.institucion }];
+      yield [{ v: titulo, s: ESTILO.titulo }];
+      yield [{ v: subtitulo ?? "" }];
+      yield [{ v: `Generado el ${fmtFechaHora(new Date())} por ${cab.usuario} · ${filas.length} registro(s)`, s: ESTILO.nota }];
+      yield columnas.map((c) => ({ v: c.titulo, s: ESTILO.encabezado }));
+      for (const f of filas) yield columnas.map((c) => celdaXlsx(f[c.clave], c.tipo));
+      if (tot) yield columnas.map((c, i) => (c.clave in tot ? { v: tot[c.clave], s: c.tipo === "monto" ? ESTILO.totalMonto : ESTILO.totalNumero } : { v: i === 0 ? "TOTAL" : null, s: ESTILO.total }));
+    },
+  };
 }
 
-export async function aXlsx(r: Reporte, cab: Cabecera): Promise<Buffer> {
-  const wb = new ExcelJS.Workbook();
-  wb.creator = "OPERIX Inventario";
-  wb.created = new Date();
-  hoja(wb, r.titulo, r.titulo, r.subtitulo, cab, r.columnas, r.filas, r.totales);
-  for (const a of r.anexos ?? []) hoja(wb, a.titulo, a.titulo, r.titulo, cab, a.columnas, a.filas);
-  return Buffer.from(await wb.xlsx.writeBuffer());
+export function aXlsx(r: Reporte, cab: Cabecera): Buffer {
+  return escribirXlsx([
+    hoja(r.titulo, r.subtitulo, cab, r.columnas, r.filas, r.totales),
+    ...(r.anexos ?? []).map((a) => hoja(a.titulo, r.titulo, cab, a.columnas, a.filas)),
+  ], "OPERIX Inventario");
 }
 
-export const LIMITE_PDF = 5000;
+// En Workers hay 128 MB de memoria y el PDF se arma completo en ella. El Excel no tiene este tope.
+export const LIMITE_PDF = Number(process.env.PDF_MAX_FILAS) || (EN_WORKERS ? 1500 : 5000);
 
 export function aPdf(r: Reporte, cab: Cabecera): Buffer {
-  const doc = new jsPDF({ orientation: r.horizontal || r.columnas.length > 7 ? "landscape" : "portrait", unit: "mm", format: "letter" });
+  const doc = new jsPDF({ orientation: r.horizontal || r.columnas.length > 7 ? "landscape" : "portrait", unit: "mm", format: "letter", compress: true });
   const ancho = doc.internal.pageSize.getWidth();
   const encabezado = (titulo: string) => {
     doc.setFont("helvetica", "bold").setFontSize(9).setTextColor(30, 64, 175).text(cab.institucion, 12, 10);
@@ -111,5 +106,9 @@ export function aPdf(r: Reporte, cab: Cabecera): Buffer {
   for (const a of r.anexos ?? []) tabla(a.titulo, r.titulo, a.columnas, a.filas, undefined, true);
   const n = doc.getNumberOfPages();
   for (let i = 1; i <= n; i++) { doc.setPage(i); doc.setFontSize(7.5).setTextColor(120).text(`Página ${i} de ${n} · OPERIX Inventario`, ancho / 2, doc.internal.pageSize.getHeight() - 6, { align: "center" }); }
-  return Buffer.from(doc.output("arraybuffer"));
+  const pdf = Buffer.from(doc.output("arraybuffer"));
+  // jsPDF deja referenciado el último documento: sin esto quedan retenidos unos 50 MB hasta el siguiente informe.
+  (doc as unknown as { lastAutoTable: unknown }).lastAutoTable = null;
+  (doc.internal.pages as unknown[]).length = 0;
+  return pdf;
 }

@@ -1,73 +1,81 @@
-# OPERIX Inventario en Cloudflare Workers + Neon
+# OPERIX Inventario a costo $0: Cloudflare, Neon y GitHub gratuitos
 
-El mismo código corre en un servidor propio (Docker o systemd) y en Cloudflare Workers. Se usa Workers y no Pages, porque el adaptador OpenNext publica Next.js como un Worker con archivos estáticos.
+El mismo código corre en un servidor propio (Docker o systemd) y en Cloudflare. Esta guía cubre la segunda opción, sólo con planes gratuitos y sin registrar un medio de pago: al agotar una cuota el servicio rechaza solicitudes, no cobra.
 
-| Función | Servidor propio | Cloudflare |
-|---|---|---|
-| Aplicación | Node.js | Worker `operix-inventario` (`wrangler.jsonc`) |
-| Base de datos | PostgreSQL propio | Neon, secreto `DATABASE_URL` |
-| Adjuntos | Carpeta `STORAGE_DIR` | Bucket R2 `operix-inventario-archivos` |
-| Alertas | cron del servidor | Cron Trigger diario, 11:15 UTC |
-| Conexión a la base | Un grupo compartido | Un cliente por solicitud |
+> **Pendiente antes de publicar:** comprobar en la red de Cloudflare la CPU, la memoria y la demora. Todo lo medido aquí es de un equipo de pruebas con `workerd`, el motor de Workers.
 
-## Requisitos de la cuenta
+## Arquitectura
 
-- **Plan Workers Paid.** Ver la evidencia más abajo.
-- **R2 activado**, con el bucket `operix-inventario-archivos` creado y **sin acceso público**. Los archivos sólo se entregan a través de la aplicación, que revisa los permisos.
-
-## Por qué no alcanza Workers Free
-
-El plan gratuito permite 10 ms de CPU por solicitud. Tolera excesos ocasionales, pero si son constantes corta la ejecución con el error 1102 ([límites](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)).
-
-CPU medida el 2026-12-23 en `workerd`, el motor de Workers, en un equipo de pruebas de 2,1 GHz. Incluye unos 4 ms del servidor local. En la red de Cloudflare los valores variarán.
-
-| Solicitud | CPU |
+| Pieza | Qué hace |
 |---|---|
-| Página de ingreso | 12 ms |
-| Lista de notificaciones | 23 ms |
-| Pantallas con sesión | 34 a 47 ms |
-| Ingreso con contraseña | 164 ms |
+| Worker (`cloudflare/worker.ts`) | Recibe la solicitud, rechaza cuerpos demasiado grandes y la reenvía |
+| Durable Object `Servidor` (uno) | Corre la aplicación completa y mantiene 5 conexiones a la base |
+| Durable Object `Adjunto` (uno por archivo) | Guarda fotos y documentos |
+| Neon | Base de datos, usuario limitado `operix_app` |
+| Cron Trigger, 11:15 UTC | Alertas diarias |
+| GitHub Actions | Respaldo diario cifrado ([RESPALDOS.md](RESPALDOS.md)) |
 
-Cambiar el algoritmo de contraseñas no lo resuelve. Argon2id toma 99 ms, PBKDF2 con 600.000 iteraciones 88 ms y scrypt 288 ms. Además, las pantallas superan el límite por sí solas.
+**Por qué un Durable Object.** Workers Free da 10 ms de CPU por solicitud; una pantalla usa 34 a 47 ms y un ingreso con contraseña 164 ms. Los Durable Objects, también gratuitos, documentan 30 s. Así Argon2id conserva sus parámetros. El límite de 30 s en el plan gratuito está en la [página de límites](https://developers.cloudflare.com/durable-objects/platform/limits/), pero otra página es ambigua: por eso hay que probarlo.
 
-`limits.cpu_ms` es 30000 (30 s): acota el gasto si una solicitud se descontrola.
+**Lo que se cede.** Es un solo servidor, probablemente en el este de EE. UU. Alcanza para una institución, no para miles de usuarios simultáneos.
+
+**Alternativas descartadas.** Separar Pages y Workers no ayuda: las funciones de Pages gastan la misma cuota y CPU, y los archivos estáticos ya son gratuitos. R2 exige registrar un medio de pago y no está activado en la cuenta. El almacenamiento de objetos de Neon no existe en São Paulo.
+
+## Límites gratuitos
+
+Consultados en diciembre de 2026.
+
+| Servicio | Límite | Qué significa aquí |
+|---|---|---|
+| Workers | 100.000 solicitudes al día, **compartidas con los demás Workers de la cuenta** | Unas 400 por usuario normal al día |
+| Durable Objects | 100.000 solicitudes y 13.000 GB-s al día | Uno encendido 24 horas usa 11.059 GB-s |
+| Durable Objects, espacio | 5 GB en total | La aplicación se detiene en 4,5 GB (`ALMACEN_MAX_MB`) |
+| Memoria | 128 MB | Define los topes de la tabla siguiente |
+| Neon | 100 CU-h al mes (400 h), 1 GB, 5 GB de transferencia al mes | La transferencia es el límite más ajustado |
+| GitHub Actions | 2.000 minutos al mes en repositorios privados | El respaldo usa pocos minutos al día |
+
+**Capacidad estimada:** 70 a 90 usuarios habituales al día y unos 60 a la vez. Con 100 a la vez, y la base en São Paulo, las pantallas demoraron 6 segundos. Con la base cerca del servidor, 200 a la vez respondieron en 0,1 segundos.
+
+Cualquier persona puede agotar la cuota diaria con solicitudes repetidas; el sistema volvería a las 00:00 UTC. Es un riesgo propio de los planes gratuitos.
+
+## Diferencias con el servidor propio
+
+| Tema | En Cloudflare |
+|---|---|
+| Adjuntos | Hasta 10 MB cada uno. Las fotos se reducen en el navegador. Videos más grandes: con un enlace |
+| Informes PDF | Hasta 1.500 filas (`PDF_MAX_FILAS`); el documento lo avisa |
+| Informes Excel | Hasta 20.000 filas (`INFORME_MAX_FILAS`); sobre eso pide acotar con filtros |
+| Carga desde Excel | 5.000 filas por archivo, igual que en servidor propio |
+| Informes, cargas y subidas | De a uno a la vez; los demás esperan su turno |
+
+Con la memoria limitada a 70 MB se ejecutaron sin caídas un Excel de 19.426 filas, un PDF de 1.500, una carga de 5.000 bienes y varias operaciones simultáneas. La depreciación de 24.426 bienes se probó con 90 MB.
+
+- **Hora:** Workers trabaja en UTC; las fechas se calculan en la zona de `TZ` (`src/lib/zona.ts`).
+- **Dirección del cliente:** se toma de `cf-connecting-ip`, que fija Cloudflare. De ella dependen los límites de ingreso.
+- **`src/proxy.ts`:** sólo redirige al ingreso; la autorización se valida en cada página y ruta de la API.
 
 ## Consumo de Neon
 
-El navegador consulta las notificaciones cada 5 minutos, sólo con la pestaña visible y en uso, en una sola consulta de 0,14 KB (antes, cada minuto y 8 KB). Neon se suspende tras 5 minutos sin consultas: de noche, o con las pestañas ocultas, la base puede descansar. Mientras alguien use el sistema seguirá activa.
+El navegador consulta las notificaciones cada 5 minutos, sólo con la pestaña visible y en uso. Los enlaces no precargan páginas: abrir una pantalla pasó de hasta 26 solicitudes a 1. Neon se suspende tras 5 minutos sin consultas y sus 400 horas al mes equivalen a 13 horas diarias.
 
 ## Secretos
 
-Nunca se guardan en el repositorio. `wrangler.jsonc` los declara obligatorios: sin ellos no se puede publicar. En la primera publicación se envían junto con el código (`--secrets-file`); después se cambian con `npx wrangler secret put NOMBRE`.
+Nunca se guardan en el repositorio; sin ellos no se puede publicar. La primera vez se envían con `--secrets-file`; después, con `npx wrangler secret put NOMBRE`.
 
-- `DATABASE_URL`: conexión de Neon con **Connection pooling activado** (`-pooler`), el usuario limitado `operix_app`, no el dueño, y `sslmode=verify-full`.
-- `CRON_TOKEN`: al menos 24 caracteres aleatorios.
+- `DATABASE_URL`: conexión `-pooler` de Neon, usuario `operix_app` y `sslmode=verify-full`.
+- `CRON_TOKEN` y `RESPALDO_TOKEN`: al menos 24 caracteres aleatorios, distintos entre sí.
 
-`APP_URL` no es secreto y está en `vars` de `wrangler.jsonc`. **Queda impresa en los códigos QR:** defina la dirección definitiva antes de imprimir etiquetas. Si más adelante se usa un dominio propio, mantenga activa la dirección `workers.dev` para que las etiquetas anteriores sigan funcionando.
+`APP_URL` está en `vars` de `wrangler.jsonc` y **queda impresa en los códigos QR:** defina la dirección definitiva antes de imprimir etiquetas.
 
-Las migraciones usan la conexión **directa**, sin `-pooler`, y el usuario dueño, y se ejecutan con `npx prisma migrate deploy` antes de publicar una versión que las necesite.
-
-Neon está al día con las migraciones de esta rama (23 de diciembre de 2026). Vea [SEGURIDAD.md](SEGURIDAD.md).
+Las migraciones usan la conexión directa y el usuario dueño: `npx prisma migrate deploy`, antes de publicar la versión que las necesite.
 
 ## Probar y publicar
 
-`npm run cf:build` compila. `npm run cf:dev` corre el Worker en el equipo con las variables de `.dev.vars` y un R2 simulado. `npm run cf:deploy` **publica**.
+`npm run cf:build` compila, `npm run cf:dev` corre en el equipo con `.dev.vars` y `npm run cf:deploy` **publica**.
 
-### Primera publicación
+1. Probar CPU, memoria y demora con un Worker temporal sin datos, y borrarlo.
+2. `npm run cf:build` y `npx wrangler deploy --secrets-file ARCHIVO`, con un archivo fuera del repositorio que se borra al terminar.
+3. Comprobar ingreso, cambio de contraseña temporal, un adjunto, un informe y una carga pequeña.
+4. Activar el respaldo y comprobar su primera ejecución.
 
-1. Activar Workers Paid y R2 en la cuenta.
-2. Crear el bucket, sin acceso público: `npx wrangler r2 bucket create operix-inventario-archivos --location enam`.
-3. `npm run cf:build` y `npx wrangler deploy --secrets-file ARCHIVO`, con un archivo fuera del repositorio que se borra al terminar.
-4. Comprobar ingreso, cambio de la contraseña temporal, carga y descarga de un adjunto, y la CPU y memoria en el panel.
-5. Definir en Cloudflare un límite de gasto de Workers.
-
-Para volver atrás: `npx wrangler rollback`. No revierte la base de datos.
-
-## Diferencias que conviene conocer
-
-- **Archivos de hasta 25 MB** en Cloudflare, por el límite de 128 MB de memoria. En servidor propio sigue siendo `MAX_UPLOAD_MB`.
-- **Hora:** Workers trabaja en UTC. Las fechas del sistema se calculan en la zona de `TZ` (`src/lib/zona.ts`), no en la del servidor.
-- **`src/proxy.ts`:** OpenNext considera experimental este tipo de middleware. Aquí sólo redirige al ingreso; la autorización se valida en cada página y ruta de la API.
-- **Respaldos:** `scripts/backup.sh` es para servidor propio. En la nube se respaldan Neon y R2 por separado: vea [RESPALDOS.md](RESPALDOS.md).
-- **Dirección del cliente:** se toma de `cf-connecting-ip`, que fija Cloudflare. De ella dependen los límites de ingreso.
-- **Contraseñas:** Argon2id se calcula de corrido, para que varios ingresos simultáneos no sumen memoria (límite de 128 MB).
+Para volver atrás: `npx wrangler rollback`. No revierte la base de datos. **No elimine las clases `Servidor` ni `Adjunto` de `migrations`:** borrar `Adjunto` elimina los archivos guardados.

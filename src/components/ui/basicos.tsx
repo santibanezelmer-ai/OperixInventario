@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { Inbox } from "lucide-react";
 import { etiqueta } from "@/lib/format";
 

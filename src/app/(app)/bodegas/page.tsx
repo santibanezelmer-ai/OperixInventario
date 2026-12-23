@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { prisma, Prisma } from "@/lib/db";
 import { requerirPagina, tiene } from "@/lib/auth";
 import { Encabezado } from "@/components/ui/encabezado";

@@ -5,6 +5,7 @@ import { FileText, Film, Upload, Trash2, Loader2, Download } from "lucide-react"
 import { useToast } from "../ui/toaster";
 import { llamarApi } from "../ui/api-client";
 import { Modal } from "../ui/modal";
+import { reducirFoto } from "@/lib/imagen";
 
 export interface ArchivoUI { id: number; nombre: string; categoria: string; mime: string; tamano: number; descripcion: string | null; fecha: string }
 
@@ -23,15 +24,22 @@ export function Adjuntos({ entidad, entidadId, archivos, puedeEditar, aceptar }:
 
   const subir = async (files: FileList | null) => {
     if (!files?.length) return;
-    const fd = new FormData();
-    fd.set("entidad", entidad); fd.set("entidadId", String(entidadId)); fd.set("descripcion", desc);
-    for (const f of Array.from(files)) fd.append("archivo", f);
     setSubiendo(true);
+    let subidos = 0;
     try {
-      const r = await llamarApi<{ mensaje: string }>("/api/archivos", { form: fd });
-      toast("exito", r.mensaje); setDesc(""); router.refresh();
+      // De a uno: el servidor tiene poca memoria y cada archivo se revisa completo.
+      for (const f of Array.from(files)) {
+        const fd = new FormData();
+        fd.set("entidad", entidad); fd.set("entidadId", String(entidadId)); fd.set("descripcion", desc);
+        fd.append("archivo", await reducirFoto(f));
+        await llamarApi("/api/archivos", { form: fd });
+        subidos++;
+      }
+      setDesc("");
     } catch (e) { toast("error", (e as Error).message); }
-    finally { setSubiendo(false); if (ref.current) ref.current.value = ""; }
+    if (subidos) { toast("exito", `${subidos} archivo(s) subido(s)`); router.refresh(); }
+    setSubiendo(false);
+    if (ref.current) ref.current.value = "";
   };
   const eliminar = async (a: ArchivoUI) => {
     if (!confirm(`¿Eliminar «${a.nombre}»?`)) return;

@@ -1,0 +1,60 @@
+# Respaldo diario cifrado. Se activa al llegar a la rama principal y configurar los secretos (docs/RESPALDOS.md).
+name: Respaldo
+on:
+  schedule:
+    - cron: "23 7 * * *" # 03:23 o 04:23 en Chile
+  workflow_dispatch:
+permissions:
+  contents: write # publica los paquetes en la sección Releases de este repositorio
+concurrency: { group: respaldo, cancel-in-progress: false }
+jobs:
+  respaldo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env: { POSTGRES_HOST_AUTH_METHOD: trust }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RESPALDO_CLAVE: ${{ secrets.RESPALDO_CLAVE }}
+    steps:
+      - name: Exigir repositorio privado
+        if: ${{ !github.event.repository.private }}
+        run: |
+          [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" = true ] || { echo "::error::El repositorio es público: no se publican respaldos aquí."; exit 1; }
+      - uses: actions/checkout@v4
+      - name: Cliente de PostgreSQL 17
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+      - name: Base de datos
+        env:
+          RESPALDO_DATABASE_URL: ${{ secrets.RESPALDO_DATABASE_URL }}
+          VERIFICACION_URL: postgresql://postgres@localhost:5432/postgres
+        run: |
+          scripts/respaldo-nube.sh base salida
+          gh release view respaldo-base > /dev/null 2>&1 || gh release create respaldo-base --latest=false --title "Respaldos de la base" --notes "Volcados cifrados. Ver docs/RESPALDOS.md."
+          gh release upload respaldo-base salida/base-*.gpg
+      - name: Archivos adjuntos
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          RESPALDO_TOKEN: ${{ secrets.RESPALDO_TOKEN }}
+        run: |
+          gh release view respaldo-archivos > /dev/null 2>&1 || gh release create respaldo-archivos --latest=false --title "Respaldos de adjuntos" --notes "Paquetes cifrados. Ver docs/RESPALDOS.md."
+          # El último id respaldado está en el nombre del paquete más reciente.
+          DESDE="$(gh release view respaldo-archivos --json assets --jq '[.assets[].name | capture("^archivos-[0-9]+-(?<h>[0-9]+)\\.").h | tonumber] | max // 0')"
+          scripts/respaldo-nube.sh archivos salida "$DESDE"
+          ls salida/archivos-*.gpg > /dev/null 2>&1 && gh release upload respaldo-archivos salida/archivos-*.gpg
+          if [ -s salida/fallidos.txt ]; then echo "::error::$(cat salida/fallidos.txt)"; exit 1; fi
+      - name: Rotación
+        run: |
+          # Conserva los 30 más recientes y el primero de cada mes durante un año.
+          gh release view respaldo-base --json assets --jq '.assets[].name' | grep '^base-' | sort -r > todos
+          { head -30 todos; sort todos | awk -F- '{m=substr($2,1,6)} !(m in v){v[m]=1; print}' | sort -r | head -12; } | sort -u > conservar
+          sort todos | comm -23 - conservar | while read -r n; do gh release delete-asset respaldo-base "$n" --yes; done

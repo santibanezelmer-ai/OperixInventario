@@ -3,20 +3,20 @@ import { createReadStream } from "node:fs";
 import { mkdir, writeFile, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
-import type { R2Bucket } from "@cloudflare/workers-types";
 import { AppError } from "./errors";
+import { prisma } from "./db";
 import { EN_WORKERS, contextoWorkers } from "./plataforma";
 import { partesLocales } from "./zona";
 
 export const STORAGE_DIR = path.resolve(process.env.STORAGE_DIR || "./.storage");
 // Un Worker dispone de 128 MB de memoria y el archivo se revisa completo antes de guardarlo.
-const MAX_MB = EN_WORKERS ? Math.min(Number(process.env.MAX_UPLOAD_MB || 25), 25) : Number(process.env.MAX_UPLOAD_MB || 200);
+const MAX_MB = EN_WORKERS ? Math.min(Number(process.env.MAX_UPLOAD_MB || 10), 10) : Number(process.env.MAX_UPLOAD_MB || 200);
 
-/** Bucket R2 donde se guardan los adjuntos al correr en Workers. En un servidor propio se usa STORAGE_DIR. */
-function bucket(): R2Bucket {
-  const b = contextoWorkers().env.ARCHIVOS;
-  if (!b) throw new AppError("El almacenamiento de archivos no está configurado", 503);
-  return b;
+/** Objeto que guarda el archivo al correr en Workers (clase Adjunto de cloudflare/worker.ts). En un servidor propio se usa STORAGE_DIR. */
+function adjunto(rel: string) {
+  const n = contextoWorkers().env.ADJUNTOS;
+  if (!n) throw new AppError("El almacenamiento de archivos no está configurado", 503);
+  return n.getByName(rel, { locationHint: "sam" });
 }
 
 /** Tipos permitidos: extensión → [mime, categoría, firma opcional]. */
@@ -50,6 +50,14 @@ export interface ArchivoGuardado {
   categoria: "DOCUMENTO" | "FOTOGRAFIA" | "VIDEO";
 }
 
+/** Rechaza la subida antes de agotar el espacio contratado (ALMACEN_MAX_MB; sin valor, no hay tope). */
+async function verificarEspacio(nuevo: number) {
+  const tope = Number(process.env.ALMACEN_MAX_MB || 0) * 1024 * 1024;
+  if (!tope) return;
+  const usado = (await prisma.archivo.aggregate({ _sum: { tamano: true } }))._sum.tamano ?? 0;
+  if (usado + nuevo > tope) throw new AppError("No queda espacio para archivos. Elimine adjuntos que ya no necesite o use un enlace.", 507);
+}
+
 export async function guardarArchivo(file: File): Promise<ArchivoGuardado> {
   if (!file || typeof file.arrayBuffer !== "function") throw new AppError("No se recibió un archivo");
   if (file.size === 0) throw new AppError("El archivo está vacío");
@@ -58,11 +66,15 @@ export async function guardarArchivo(file: File): Promise<ArchivoGuardado> {
   const ext = nombre.split(".").pop()?.toLowerCase() ?? "";
   const tipo = PERMITIDOS[ext];
   if (!tipo) throw new AppError(`Tipo de archivo no permitido (.${ext}). Permitidos: ${EXTENSIONES_ACEPTADAS}`);
+  await verificarEspacio(file.size);
   const buf = Buffer.from(await file.arrayBuffer());
   if (tipo.firma && !tipo.firma(buf)) throw new AppError("El contenido del archivo no corresponde a su extensión");
   const ahora = partesLocales();
   const rel = `${ahora.anio}/${String(ahora.mes).padStart(2, "0")}/${randomUUID()}.${ext}`;
-  if (EN_WORKERS) await bucket().put(rel, buf, { httpMetadata: { contentType: tipo.mime } });
+  if (EN_WORKERS) {
+    const r = await adjunto(rel).fetch("https://adjunto/", { method: "PUT", body: buf, headers: { "x-tamano": String(buf.length) } });
+    if (r.status !== 201) throw new AppError("No se pudo guardar el archivo", 503);
+  }
   else {
     const abs = path.join(STORAGE_DIR, rel);
     await mkdir(path.dirname(abs), { recursive: true });
@@ -86,19 +98,22 @@ function rutaAbsoluta(rel: string): string {
 
 /** Tamaño en bytes, o null si el archivo físico no existe. */
 export async function tamanoArchivo(rel: string): Promise<number | null> {
-  if (EN_WORKERS) return (await bucket().head(rel))?.size ?? null;
+  if (EN_WORKERS) {
+    const r = await adjunto(rel).fetch("https://adjunto/", { method: "HEAD" });
+    return r.ok ? Number(r.headers.get("x-tamano")) : null;
+  }
   return stat(rutaAbsoluta(rel)).then((s) => s.size, () => null);
 }
 
 /** Lee un archivo completo o el tramo [inicio, fin] (ambos incluidos). */
 export async function leerArchivo(rel: string, inicio: number, fin: number): Promise<ReadableStream> {
   if (!EN_WORKERS) return Readable.toWeb(createReadStream(rutaAbsoluta(rel), { start: inicio, end: fin })) as ReadableStream;
-  const o = await bucket().get(rel, { range: { offset: inicio, length: fin - inicio + 1 } });
-  if (!o) throw new AppError("El archivo físico no está disponible", 404);
-  return o.body as unknown as ReadableStream;
+  const r = await adjunto(rel).fetch(`https://adjunto/?inicio=${inicio}&fin=${fin}`);
+  if (!r.ok || !r.body) throw new AppError("El archivo físico no está disponible", 404);
+  return r.body as unknown as ReadableStream;
 }
 
 export async function eliminarArchivoFisico(rel: string) {
-  if (EN_WORKERS) await bucket().delete(rel).catch(() => {});
+  if (EN_WORKERS) await adjunto(rel).fetch("https://adjunto/", { method: "DELETE" }).catch(() => {});
   else await unlink(rutaAbsoluta(rel)).catch(() => {});
 }

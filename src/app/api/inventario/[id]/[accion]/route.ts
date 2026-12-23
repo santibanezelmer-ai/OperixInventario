@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { ruta, cuerpo, zIdOpt, zTextoOpt, idParam } from "@/lib/api";
 import { AppError } from "@/lib/errors";
 import { requerirApi, verificarCentro } from "@/lib/auth";
+import { insertarLote, porLotes } from "@/lib/lotes";
 import { auditar } from "@/lib/audit";
 import { extraerCodigo } from "@/lib/schemas-activo";
 
@@ -30,7 +31,7 @@ export const POST = ruta<Ctx>(async (req, ctx) => {
     if (camp.estado !== "PLANIFICADA") throw new AppError("La campaña ya fue iniciada");
     return prisma.$transaction(async (tx) => {
       const activos = await tx.activo.findMany({ where: { centroCostoId: { in: centrosCamp }, situacion: { not: "DADO_DE_BAJA" } }, select: { id: true, centroCostoId: true, ubicacionId: true } });
-      await tx.campanaDetalle.createMany({ data: activos.map((a) => ({ campanaId: id, activoId: a.id, centroEsperadoId: a.centroCostoId, ubicacionEsperadaId: a.ubicacionId })) });
+      await porLotes(activos, (l) => insertarLote(tx, "campanas_detalle", l.map((a) => ({ campanaId: id, activoId: a.id, centroEsperadoId: a.centroCostoId, ubicacionEsperadaId: a.ubicacionId }))));
       await tx.campanaInventario.update({ where: { id }, data: { estado: "EN_CURSO" } });
       await auditar(tx, u, "INICIAR", "CampanaInventario", id, `Inicio de campaña ${camp.codigo}: ${activos.length} bienes esperados`);
       return { mensaje: `Campaña iniciada con ${activos.length} bienes esperados` };

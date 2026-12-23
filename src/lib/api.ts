@@ -35,6 +35,12 @@ function respuestaError(e: unknown) {
     if (e.code === "P2003") return NextResponse.json({ error: "El registro está relacionado con otros datos y no puede modificarse así" }, { status: 409 });
     if (e.code === "P2025") return NextResponse.json({ error: "Registro no encontrado" }, { status: 404 });
   }
+  if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2010") {
+    // Inserciones por lotes (lib/lotes.ts): mismas respuestas que las de Prisma.
+    const c = (e.meta as { driverAdapterError?: { cause?: { originalCode?: string; constraint?: { fields?: string[] } } } })?.driverAdapterError?.cause;
+    if (c?.originalCode === "23505") return NextResponse.json({ error: `Ya existe un registro con el mismo valor (${c.constraint?.fields?.join(", ") ?? "campo único"})` }, { status: 409 });
+    if (c?.originalCode === "23503") return NextResponse.json({ error: "El registro está relacionado con otros datos y no puede modificarse así" }, { status: 409 });
+  }
   if (e instanceof Prisma.PrismaClientValidationError) {
     // Parámetros con tipo o valor no admitido (id no numérico, fecha inválida, enumeración desconocida).
     console.warn("[API] Parámetros inválidos:", e.message.split("\n").slice(-1)[0]);

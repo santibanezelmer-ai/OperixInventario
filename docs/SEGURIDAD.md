@@ -15,7 +15,7 @@ Cambios hechos en la rama `claude/exciting-lovelace-xkbuy1`. **La aplicación no
 | Auditoría en PostgreSQL | Protegida contra UPDATE y DELETE | También contra TRUNCATE, con disparadores siempre activos |
 | Usuario de la base | El dueño | Script para `operix_app`, con privilegios mínimos |
 | Cabeceras | Sin CSP | CSP básica (`frame-ancestors`, `form-action`, `base-uri`, `object-src`) |
-| CPU máxima en Workers | 120 s | 30 s |
+| Tamaño de las solicitudes en Cloudflare | Hasta 25 MB | Hasta 10 MB en subidas y 1 MB en el resto, rechazado antes de leer |
 
 ## Sesiones
 
@@ -55,7 +55,7 @@ Cambios hechos en la rama `claude/exciting-lovelace-xkbuy1`. **La aplicación no
 
 ## PostgreSQL
 
-`scripts/rol-aplicacion.sql` crea `operix_app`: lee y escribe datos, pero no puede cambiar la estructura, vaciar tablas, crear roles ni omitir RLS. En `auditoria`, `movimientos_activo`, `kardex`, `cierres_eventos`, `asientos_lineas` y `procesos_detalle` sólo consulta y agrega. El dueño (`operix`) queda para migraciones, seed y respaldos.
+`scripts/rol-aplicacion.sql` crea `operix_app`: lee y escribe datos, pero no puede cambiar la estructura, vaciar tablas, crear roles ni omitir RLS. En `auditoria`, `movimientos_activo`, `kardex`, `cierres_eventos`, `asientos_lineas` y `procesos_detalle` sólo consulta y agrega. El dueño (`operix`) queda para migraciones y seed. `scripts/rol-respaldo.sql` crea `operix_respaldo`, de sólo lectura, para las copias.
 
 Se conservan las 94 claves foráneas y las 21 restricciones CHECK. El esquema no usa políticas RLS: la autorización por rol y centro de costo se valida en el servidor, y no se modificó.
 
@@ -79,7 +79,8 @@ La aplicación corrió siempre con `operix_app`, y Workers es `workerd` local, n
 
 | Riesgo | Nivel | Qué falta |
 |---|---|---|
-| Respaldos externos sin automatizar y restauración nunca ensayada | Medio | Elegir destino y hacer el ensayo de `docs/RESPALDOS.md` |
+| Respaldo automático preparado pero sin activar | Medio | Seguir la activación de `docs/RESPALDOS.md` |
+| En el plan gratuito, solicitudes repetidas de un tercero agotan la cuota diaria y detienen el sistema hasta las 00:00 UTC | Medio | Aceptarlo, o poner reglas de Cloudflare con un dominio propio |
 | Sin segundo factor de autenticación | Medio | Desarrollo aparte; prioritario para administradores |
 | Ataque desde muchas direcciones contra una cuenta | Bajo | Puede hacer esperar hasta una hora a su dueño, sólo en un equipo nuevo; el administrador lo levanta. Un desafío como Turnstile lo reduciría |
 | La CSP no restringe scripts | Bajo | Requiere un nonce por solicitud |

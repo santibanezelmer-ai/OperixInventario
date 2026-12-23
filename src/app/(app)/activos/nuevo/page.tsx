@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { requerirPagina } from "@/lib/auth";
 import { opcionesActivo } from "@/lib/catalogos";
 import { Encabezado } from "@/components/ui/encabezado";

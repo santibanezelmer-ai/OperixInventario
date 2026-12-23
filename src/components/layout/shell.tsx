@@ -1,5 +1,5 @@
 "use client";
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {

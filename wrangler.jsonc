@@ -1,5 +1,5 @@
-// OPERIX Inventario en Cloudflare Workers. Ver docs/CLOUDFLARE.md.
-// Secretos (nunca en este archivo): DATABASE_URL (usuario operix_app) y CRON_TOKEN.
+// OPERIX Inventario en Cloudflare, plan gratuito. Ver docs/CLOUDFLARE.md.
+// Secretos (nunca en este archivo): DATABASE_URL (usuario operix_app), CRON_TOKEN y RESPALDO_TOKEN.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "operix-inventario",
@@ -11,15 +11,13 @@
   "preview_urls": false,
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
   "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "operix-inventario" }],
-  "r2_buckets": [{ "binding": "ARCHIVOS", "bucket_name": "operix-inventario-archivos" }],
-  // Cerca de la base de datos en São Paulo.
-  "placement": { "region": "aws:sa-east-1" },
+  // Durable Objects con SQLite: incluidos en el plan gratuito. Servidor corre la aplicación; Adjunto guarda un archivo.
+  "durable_objects": { "bindings": [{ "name": "SERVIDOR", "class_name": "Servidor" }, { "name": "ADJUNTOS", "class_name": "Adjunto" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Servidor", "Adjunto"] }],
   // Alertas diarias, 11:15 UTC (07:15 u 08:15 en Chile).
   "triggers": { "crons": ["15 11 * * *"] },
-  // Requiere el plan Workers Paid: el plan gratuito corta cada solicitud a los 10 ms de CPU.
-  "limits": { "cpu_ms": 30000 },
   "observability": { "enabled": true },
-  "vars": { "APP_ENV": "production", "TZ": "America/Santiago", "SESSION_HOURS": "8", "MAX_UPLOAD_MB": "25", "APP_URL": "https://operix-inventario.santibanez-elmer.workers.dev" },
+  "vars": { "APP_ENV": "production", "TZ": "America/Santiago", "SESSION_HOURS": "8", "MAX_UPLOAD_MB": "10", "ALMACEN_MAX_MB": "4500", "APP_URL": "https://operix-inventario.santibanez-elmer.workers.dev" },
   // Sin estos secretos no se puede publicar.
-  "secrets": { "required": ["DATABASE_URL", "CRON_TOKEN"] }
+  "secrets": { "required": ["DATABASE_URL", "CRON_TOKEN", "RESPALDO_TOKEN"] }
 }

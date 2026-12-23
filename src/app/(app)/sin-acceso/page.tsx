@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { ShieldAlert } from "lucide-react";
 export default function SinAcceso() {
   return (

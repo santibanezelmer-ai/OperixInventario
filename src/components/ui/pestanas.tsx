@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 /** Pestañas basadas en enlaces (mantienen el estado en la URL). */
 export function Pestanas({ items, activa }: { items: { clave: string; texto: string; href: string; contador?: number }[]; activa: string }) {
   return (

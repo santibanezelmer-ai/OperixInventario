@@ -5,6 +5,7 @@ import { asegurarPeriodoAbierto } from "./periodos";
 import { costoPromedio } from "./calculos";
 import { toNum } from "./format";
 import { auditar } from "./audit";
+import { insertarLote, porLotes } from "./lotes";
 import type { UsuarioSesion } from "./auth";
 
 const D = (n: number) => new Prisma.Decimal(n);
@@ -24,39 +25,49 @@ export interface DatosMovimiento {
   items: ItemMovimiento[];
 }
 
-/** Bloquea (FOR UPDATE) y devuelve el stock de un producto en una bodega. */
-async function stockBloqueado(tx: Tx, bodegaId: number, productoId: number) {
+/** Bloquea (FOR UPDATE) y devuelve el stock de los productos en una bodega. Siempre en el mismo orden, para no trabarse con otro movimiento. */
+async function stockBloqueado(tx: Tx, bodegaId: number, ids: number[]) {
+  const orden = [...ids].sort((a, b) => a - b);
   await tx.$executeRaw`INSERT INTO stock_bodega (bodega_id, producto_id, cantidad, costo_promedio, updated_at)
-    VALUES (${bodegaId}, ${productoId}, 0, 0, now()) ON CONFLICT (bodega_id, producto_id) DO NOTHING`;
-  const r = await tx.$queryRaw<{ cantidad: Prisma.Decimal; costo_promedio: Prisma.Decimal }[]>`
-    SELECT cantidad, costo_promedio FROM stock_bodega WHERE bodega_id = ${bodegaId} AND producto_id = ${productoId} FOR UPDATE`;
-  return { cantidad: toNum(r[0].cantidad), costo: toNum(r[0].costo_promedio) };
+    SELECT ${bodegaId}, p, 0, 0, now() FROM unnest(${orden}::int[]) p ORDER BY p ON CONFLICT (bodega_id, producto_id) DO NOTHING`;
+  const r = await tx.$queryRaw<{ producto_id: number; cantidad: Prisma.Decimal; costo_promedio: Prisma.Decimal }[]>`
+    SELECT producto_id, cantidad, costo_promedio FROM stock_bodega WHERE bodega_id = ${bodegaId} AND producto_id = ANY(${orden}::int[]) ORDER BY producto_id FOR UPDATE`;
+  return new Map(r.map((s) => [s.producto_id, { cantidad: toNum(s.cantidad), costo: toNum(s.costo_promedio) }]));
 }
 
-async function aplicar(tx: Tx, movId: number, fecha: Date, tipo: TipoMov, bodegaId: number, productoId: number, entrada: number, salida: number, costoEntrada: number) {
-  const s = await stockBloqueado(tx, bodegaId, productoId);
-  let nuevoCosto = s.costo;
-  let costoMov = s.costo;
-  if (entrada > 0) {
-    nuevoCosto = costoPromedio(s.cantidad, s.costo, entrada, costoEntrada);
-    costoMov = costoEntrada;
-  }
-  const nuevaCant = s.cantidad + entrada - salida;
-  if (nuevaCant < -1e-9) {
-    const p = await tx.producto.findUnique({ where: { id: productoId }, select: { codigo: true, nombre: true } });
-    throw new AppError(`Stock insuficiente de ${p?.codigo} ${p?.nombre}: disponible ${s.cantidad}, requerido ${salida}`, 409);
-  }
-  await tx.stockBodega.update({
-    where: { bodegaId_productoId: { bodegaId, productoId } },
-    data: { cantidad: D(nuevaCant), costoPromedio: D(nuevaCant > 0 ? nuevoCosto : entrada > 0 ? costoEntrada : s.costo) },
+/** Línea de un movimiento. `costoEntrada` null: se valoriza al costo promedio vigente. */
+interface Linea { productoId: number; entrada: number; salida: number; costoEntrada: number | null }
+
+/** Aplica las líneas al stock y al kardex de una bodega. Devuelve el costo unitario de cada una. Sin productos repetidos. */
+async function aplicar(tx: Tx, movId: number, fecha: Date, tipo: TipoMov, bodegaId: number, lineas: Linea[]): Promise<number[]> {
+  const costos: number[] = [];
+  await porLotes(lineas, async (lote) => {
+    const stock = await stockBloqueado(tx, bodegaId, lote.map((l) => l.productoId));
+    const nuevos: { productoId: number; cantidad: string; costo: string }[] = [];
+    const kardex: Prisma.KardexCreateManyInput[] = [];
+    for (const { productoId, entrada, salida, costoEntrada } of lote) {
+      const s = stock.get(productoId)!;
+      const costoIn = costoEntrada ?? s.costo;
+      const nuevoCosto = entrada > 0 ? costoPromedio(s.cantidad, s.costo, entrada, costoIn) : s.costo;
+      const costoMov = entrada > 0 ? costoIn : s.costo;
+      const nuevaCant = s.cantidad + entrada - salida;
+      if (nuevaCant < -1e-9) {
+        const p = await tx.producto.findUnique({ where: { id: productoId }, select: { codigo: true, nombre: true } });
+        throw new AppError(`Stock insuficiente de ${p?.codigo} ${p?.nombre}: disponible ${s.cantidad}, requerido ${salida}`, 409);
+      }
+      nuevos.push({ productoId, cantidad: D(nuevaCant).toFixed(), costo: D(nuevaCant > 0 ? nuevoCosto : entrada > 0 ? costoIn : s.costo).toFixed() });
+      kardex.push({
+        bodegaId, productoId, movimientoId: movId, fecha, tipo, entrada: D(entrada), salida: D(salida),
+        costoUnitario: D(costoMov), saldoCantidad: D(nuevaCant), saldoCostoProm: D(nuevoCosto), saldoValor: D(Math.round(nuevaCant * nuevoCosto)),
+      });
+      costos.push(costoMov);
+    }
+    await tx.$executeRaw`UPDATE stock_bodega s SET cantidad = v.cantidad, costo_promedio = v.costo, updated_at = now() AT TIME ZONE 'UTC'
+      FROM unnest(${nuevos.map((n) => n.productoId)}::int[], ${nuevos.map((n) => n.cantidad)}::numeric[], ${nuevos.map((n) => n.costo)}::numeric[]) AS v(producto_id, cantidad, costo)
+      WHERE s.bodega_id = ${bodegaId} AND s.producto_id = v.producto_id`;
+    await insertarLote(tx, "kardex", kardex);
   });
-  await tx.kardex.create({
-    data: {
-      bodegaId, productoId, movimientoId: movId, fecha, tipo, entrada: D(entrada), salida: D(salida),
-      costoUnitario: D(costoMov), saldoCantidad: D(nuevaCant), saldoCostoProm: D(nuevoCosto), saldoValor: D(Math.round(nuevaCant * nuevoCosto)),
-    },
-  });
-  return costoMov;
+  return costos;
 }
 
 /** Registra un movimiento de bodega actualizando stock, costo promedio y kardex en una transacción. */
@@ -85,23 +96,16 @@ export async function registrarMovimientoBodega(tx: Tx, d: DatosMovimiento, u: U
       fecha: d.fecha, observacion: d.observacion ?? null, usuarioId: u.id,
     },
   });
-  let total = 0;
-  for (const it of d.items) {
-    if (!(it.cantidad > 0)) throw new AppError("Las cantidades deben ser mayores a cero");
-    let costo: number;
-    if (esEntrada) {
-      const actual = it.costoUnitario ?? (await stockBloqueado(tx, d.bodegaId, it.productoId)).costo;
-      costo = await aplicar(tx, mov.id, d.fecha, d.tipo, d.bodegaId, it.productoId, it.cantidad, 0, actual);
-    } else {
-      costo = await aplicar(tx, mov.id, d.fecha, d.tipo, d.bodegaId, it.productoId, 0, it.cantidad, 0);
-      if (d.tipo === "TRASPASO") await aplicar(tx, mov.id, d.fecha, d.tipo, d.bodegaDestinoId!, it.productoId, it.cantidad, 0, costo);
-    }
-    const linea = Math.round(it.cantidad * costo);
-    total += linea;
-    await tx.movimientoBodegaDetalle.create({
-      data: { movimientoId: mov.id, productoId: it.productoId, cantidad: D(it.cantidad), costoUnitario: D(costo), total: D(linea) },
-    });
-  }
+  if (d.items.some((i) => !(i.cantidad > 0))) throw new AppError("Las cantidades deben ser mayores a cero");
+  const costos = await aplicar(tx, mov.id, d.fecha, d.tipo, d.bodegaId, d.items.map((i) => ({
+    productoId: i.productoId, entrada: esEntrada ? i.cantidad : 0, salida: esEntrada ? 0 : i.cantidad, costoEntrada: i.costoUnitario ?? null,
+  })));
+  if (d.tipo === "TRASPASO")
+    await aplicar(tx, mov.id, d.fecha, d.tipo, d.bodegaDestinoId!, d.items.map((i, k) => ({ productoId: i.productoId, entrada: i.cantidad, salida: 0, costoEntrada: costos[k] })));
+  const totales = d.items.map((i, k) => Math.round(i.cantidad * costos[k]));
+  const total = totales.reduce((s, t) => s + t, 0);
+  await porLotes(d.items.map((i, k) => ({ movimientoId: mov.id, productoId: i.productoId, cantidad: D(i.cantidad), costoUnitario: D(costos[k]), total: D(totales[k]) })),
+    (l) => insertarLote(tx, "movimientos_bodega_detalle", l));
   const final = await tx.movimientoBodega.update({ where: { id: mov.id }, data: { total: D(total) } });
   await auditar(tx, u, "CREAR", "MovimientoBodega", mov.id, `${d.tipo} ${mov.numero} en bodega ${bodega.codigo} (${d.items.length} productos, total ${total})`);
   return final;

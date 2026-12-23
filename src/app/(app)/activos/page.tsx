@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/ui/enlace";
 import { Plus, FileSpreadsheet, FileText, QrCode } from "lucide-react";
 import { prisma } from "@/lib/db";
 import { requerirPagina, tiene } from "@/lib/auth";

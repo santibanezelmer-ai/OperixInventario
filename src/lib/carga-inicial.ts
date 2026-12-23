@@ -7,11 +7,13 @@
 import ExcelJS from "exceljs";
 import { Prisma, prisma, type Tx } from "./db";
 import { AppError } from "./errors";
-import { crearActivo } from "./activos";
+import { crearActivos, type DatosActivo } from "./activos";
+import { insertarLote, porLotes } from "./lotes";
+import { recorrerHoja, type Valor } from "./xlsx-lector";
 import { registrarMovimientoBodega } from "./bodega";
 import { normalizarRut } from "./rut";
 import { parseFecha, hoyDate } from "./periodos";
-import { auditar } from "./audit";
+import { auditar, auditarLote } from "./audit";
 import { verificarCentro, type UsuarioSesion } from "./auth";
 
 export type TipoCarga = "bienes" | "existencias";
@@ -68,55 +70,39 @@ export interface ResultadoValidacion { filas: number; errores: ErrorFila[]; resu
 // Lectura del libro
 // ---------------------------------------------------------------------------
 
-type Valor = string | number | Date | boolean | null;
-
-function valorCelda(c: ExcelJS.Cell): Valor {
-  const v = c.value as unknown;
-  if (v == null) return null;
-  if (v instanceof Date || typeof v === "number" || typeof v === "boolean") return v;
-  if (typeof v === "string") return v.trim() === "" ? null : v.trim();
-  if (typeof v === "object") {
-    const o = v as { result?: unknown; richText?: { text: string }[]; text?: string; error?: string };
-    if (o.error) return null;
-    if ("result" in o) return o.result == null ? null : (o.result as Valor);
-    if (o.richText) return o.richText.map((r) => r.text).join("").trim() || null;
-    if (typeof o.text === "string") return o.text.trim() || null;
-  }
-  return String(v);
-}
-
 /** Lee la primera hoja: encabezados en la fila 1 (nombres de la plantilla, sin distinguir mayúsculas). */
 export async function leerLibro(buf: Buffer, tipo: TipoCarga): Promise<{ fila: number; d: Record<string, Valor> }[]> {
   if (buf.length > MAX_BYTES) throw new AppError("El archivo supera 10 MB");
   if (buf.length < 4 || buf[0] !== 0x50 || buf[1] !== 0x4b) throw new AppError("El archivo no es un libro Excel .xlsx válido");
-  const wb = new ExcelJS.Workbook();
-  try {
-    await wb.xlsx.load(buf as unknown as ArrayBuffer);
-  } catch {
-    throw new AppError("No se pudo leer el archivo Excel (.xlsx)");
-  }
-  const ws = wb.worksheets[0];
-  if (!ws) throw new AppError("El libro no tiene hojas");
   const cols = COLUMNAS[tipo];
   const indice = new Map<string, number>();
-  ws.getRow(1).eachCell((c, n) => { const t = String(valorCelda(c) ?? "").trim().toLowerCase(); if (t) indice.set(t, n); });
-  const faltan = cols.filter((c) => c.requerido && !indice.has(c.titulo));
-  if (faltan.length) throw new AppError(`Faltan columnas obligatorias: ${faltan.map((c) => c.titulo).join(", ")}. Use la plantilla.`);
   const filas: { fila: number; d: Record<string, Valor> }[] = [];
-  for (let r = 2; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r);
-    const d: Record<string, Valor> = {};
-    let vacia = true;
-    for (const c of cols) {
-      const n = indice.get(c.titulo);
-      const v = n ? valorCelda(row.getCell(n)) : null;
-      d[c.clave] = v;
-      if (v != null) vacia = false;
-    }
-    if (vacia) continue;
-    filas.push({ fila: r, d });
-    if (filas.length > MAX_FILAS) throw new AppError(`El archivo supera el máximo de ${MAX_FILAS} filas por carga`);
+  const validarEncabezados = () => {
+    const faltan = cols.filter((c) => c.requerido && !indice.has(c.titulo));
+    if (faltan.length) throw new AppError(`Faltan columnas obligatorias: ${faltan.map((c) => c.titulo).join(", ")}. Use la plantilla.`);
+  };
+  let encabezados = false;
+  try {
+    recorrerHoja(buf, (fila, valores) => {
+      if (fila === 1) for (const [n, v] of valores) indice.set(String(v).trim().toLowerCase(), n);
+      if (!encabezados) { validarEncabezados(); encabezados = true; }
+      if (fila === 1) return;
+      const d: Record<string, Valor> = {};
+      let vacia = true;
+      for (const c of cols) {
+        const v = valores.get(indice.get(c.titulo) ?? 0) ?? null;
+        d[c.clave] = v;
+        if (v != null) vacia = false;
+      }
+      if (vacia) return;
+      filas.push({ fila, d });
+      if (filas.length > MAX_FILAS) throw new AppError(`El archivo supera el máximo de ${MAX_FILAS} filas por carga`);
+    });
+  } catch (e) {
+    if (e instanceof AppError) throw e;
+    throw new AppError("No se pudo leer el archivo Excel (.xlsx)");
   }
+  if (!encabezados) validarEncabezados();
   if (!filas.length) throw new AppError("El archivo no contiene filas con datos");
   return filas;
 }
@@ -403,67 +389,71 @@ export async function confirmarCarga(tipo: TipoCarga, buf: Buffer, nombreArchivo
     if (tipo === "bienes") {
       const { ok, errores } = await prepararBienes(tx, filas, u);
       if (errores.length) throw new AppError(`El archivo tiene ${errores.length} error(es). Corríjalos y vuelva a validar.`, 422, errores);
+      // Proveedores y documentos que aún no existen, por tramos.
+      const provNuevos = new Map<string, string>();
+      for (const { proveedor: p } of ok) if (p && !p.id && !provNuevos.has(p.rut)) provNuevos.set(p.rut, p.razonSocial!);
       const provCreados = new Map<string, number>();
+      await porLotes([...provNuevos], async (l) => {
+        const ps = await insertarLote<{ id: number; rut: string }>(tx, "proveedores", l.map(([rut, razonSocial]) => ({ rut, razonSocial })));
+        for (const p of ps) provCreados.set(p.rut, p.id);
+        await auditarLote(tx, u, ps.map((p) => ({ accion: "CREAR", entidad: "Proveedor", entidadId: p.id, descripcion: `Proveedor ${p.rut} creado en carga inicial` })));
+      });
+      const proveedorDe = (b: BienPreparado) => b.proveedor && (b.proveedor.id ?? provCreados.get(b.proveedor.rut)!);
+      const claveDoc = (d: { tipo: string; numero: string; proveedorId: number | null }) => `${d.tipo}|${d.numero}|${d.proveedorId ?? ""}`;
+      const docsArchivo = new Map<string, { tipo: string; numero: string; fecha: Date; proveedorId: number | null }>();
+      for (const b of ok) if (b.documento) {
+        const d = { ...b.documento, proveedorId: proveedorDe(b) };
+        if (!docsArchivo.has(claveDoc(d))) docsArchivo.set(claveDoc(d), d);
+      }
       const docs = new Map<string, number>();
-      let n = 0;
+      await porLotes([...docsArchivo], async (l) => {
+        const existentes = await tx.documentoAdquisicion.findMany({ where: { numero: { in: l.map(([, d]) => d.numero) } }, select: { id: true, tipo: true, numero: true, proveedorId: true }, orderBy: { id: "desc" } });
+        for (const d of existentes) docs.set(claveDoc(d), d.id);
+        const creados = await insertarLote<{ id: number; tipo: string; numero: string; proveedorId: number | null }>(tx, "documentos_adquisicion", l.filter(([k]) => !docs.has(k))
+          .map(([, d]) => ({ ...d, observacion: "Registrado en carga inicial de inventario (Excel)", creadoPorId: u.id })));
+        for (const d of creados) docs.set(claveDoc(d), d.id);
+      });
+      const altas: (DatosActivo & { origen: string })[] = [];
       for (const b of ok) {
-        let proveedorId = b.proveedor?.id ?? null;
-        if (b.proveedor && !proveedorId) {
-          proveedorId = provCreados.get(b.proveedor.rut) ?? null;
-          if (!proveedorId) {
-            const p = await tx.proveedor.create({ data: { rut: b.proveedor.rut, razonSocial: b.proveedor.razonSocial! } });
-            await auditar(tx, u, "CREAR", "Proveedor", p.id, `Proveedor ${p.rut} creado en carga inicial`);
-            provCreados.set(b.proveedor.rut, (proveedorId = p.id));
-          }
-        }
-        let documentoId: number | null = null;
-        if (b.documento) {
-          const k = `${b.documento.tipo}|${b.documento.numero}|${proveedorId ?? ""}`;
-          documentoId = docs.get(k) ?? null;
-          if (!documentoId) {
-            const ex = await tx.documentoAdquisicion.findFirst({ where: { tipo: b.documento.tipo, numero: b.documento.numero, proveedorId } });
-            documentoId = ex?.id ?? (await tx.documentoAdquisicion.create({
-              data: { tipo: b.documento.tipo, numero: b.documento.numero, fecha: b.documento.fecha, proveedorId, observacion: "Registrado en carga inicial de inventario (Excel)", creadoPorId: u.id },
-            })).id;
-            docs.set(k, documentoId);
-          }
-        }
-        await crearActivo(tx, {
+        const proveedorId = proveedorDe(b);
+        const documentoId = b.documento && docs.get(claveDoc({ ...b.documento, proveedorId }))!;
+        altas.push({
           codigo: b.codigo, descripcion: b.descripcion, marca: b.marca, modelo: b.modelo, serie: b.serie, clasificacionId: b.clasificacionId,
           proveedorId, documentoId, fechaAdquisicion: b.fechaAdquisicion, valorAdquisicion: b.valor, valorResidual: b.residual,
           depreciacionAcumulada: b.depAcum, vidaUtilMeses: b.vida, depreciable: b.depreciable ?? undefined, centroCostoId: b.centroCostoId,
           ubicacionId: b.ubicacionId, responsableId: b.responsableId, estadoConservacion: b.estado, prestable: b.prestable, observaciones: b.observaciones,
-        }, u, `carga inicial Excel (${nombreArchivo}, fila ${b.fila})`);
-        n++;
+          origen: `carga inicial Excel (${nombreArchivo}, fila ${b.fila})`,
+        });
       }
+      await crearActivos(tx, altas, u);
+      const n = altas.length;
       await auditar(tx, u, "IMPORTAR", "CargaInicial", null, `Carga inicial de ${n} bienes desde «${nombreArchivo}»`, undefined, { archivo: nombreArchivo, bienes: n });
       return { creados: n, mensaje: `${n} bien(es) incorporado(s) desde Excel` };
     }
 
     const { ok, errores } = await prepararExistencias(tx, filas, u, fechaCarga);
     if (errores.length) throw new AppError(`El archivo tiene ${errores.length} error(es). Corríjalos y vuelva a validar.`, 422, errores);
+    // Un producto puede repetirse en varias bodegas: vale el último stock mínimo indicado.
+    const minimos = new Map<string, number>();
+    for (const e of ok) if (e.minimo != null) minimos.set(e.codigo, e.minimo);
     const idPorCodigo = new Map<string, number>();
-    let creados = 0;
-    for (const e of ok) {
-      let id = e.productoId ?? idPorCodigo.get(e.codigo) ?? null;
-      if (!id) {
-        const p = await tx.producto.create({ data: { codigo: e.codigo, nombre: e.nombre!, familiaId: e.familiaId!, unidad: e.unidad, stockMinimo: new Prisma.Decimal(e.minimo ?? 0) } });
-        await auditar(tx, u, "CREAR", "Producto", p.id, `Producto ${p.codigo} creado en carga inicial`);
-        id = p.id; creados++;
-      } else if (e.minimo != null) {
-        await tx.producto.update({ where: { id }, data: { stockMinimo: new Prisma.Decimal(e.minimo) } });
-      }
-      idPorCodigo.set(e.codigo, id);
-      for (const c of e.barras) {
-        await tx.productoCodigoBarra.upsert({ where: { codigo: c }, update: {}, create: { codigo: c, productoId: id } });
-      }
-    }
+    const nuevos = new Map<string, ExistenciaPreparada>();
+    for (const e of ok) { if (e.productoId) idPorCodigo.set(e.codigo, e.productoId); else if (!nuevos.has(e.codigo)) nuevos.set(e.codigo, e); }
+    const creados = nuevos.size;
+    await porLotes([...nuevos.values()], async (l) => {
+      const ps = await insertarLote<{ id: number; codigo: string }>(tx, "productos", l.map((e) => ({ codigo: e.codigo, nombre: e.nombre, familiaId: e.familiaId, unidad: e.unidad, stockMinimo: minimos.get(e.codigo) ?? 0 })));
+      for (const p of ps) idPorCodigo.set(p.codigo, p.id);
+      await auditarLote(tx, u, ps.map((p) => ({ accion: "CREAR", entidad: "Producto", entidadId: p.id, descripcion: `Producto ${p.codigo} creado en carga inicial` })));
+    });
+    await porLotes([...minimos].filter(([c]) => !nuevos.has(c)), (l) => tx.$executeRaw`
+      UPDATE productos p SET stock_minimo = v.minimo FROM unnest(${l.map(([c]) => idPorCodigo.get(c)!)}::int[], ${l.map(([, m]) => String(m))}::numeric[]) AS v(id, minimo) WHERE p.id = v.id`);
+    await porLotes(ok.flatMap((e) => e.barras.map((codigo) => ({ codigo, productoId: idPorCodigo.get(e.codigo)! }))), (l) => insertarLote(tx, "productos_codigos_barra", l, "ON CONFLICT DO NOTHING"));
     // Hasta tres códigos por producto (3.3.10).
     const exceso = await tx.productoCodigoBarra.groupBy({ by: ["productoId"], _count: true, where: { productoId: { in: [...idPorCodigo.values()] } } });
     const mal = exceso.find((x) => x._count > 3);
     if (mal) throw new AppError(`El producto ${[...idPorCodigo].find(([, v]) => v === mal.productoId)?.[0]} quedaría con más de 3 códigos de barra`);
     const porBodega = new Map<number, ExistenciaPreparada[]>();
-    for (const e of ok) porBodega.set(e.bodegaId, [...(porBodega.get(e.bodegaId) ?? []), e]);
+    for (const e of ok) { const l = porBodega.get(e.bodegaId); if (l) l.push(e); else porBodega.set(e.bodegaId, [e]); }
     const movs: string[] = [];
     for (const [bodegaId, items] of porBodega) {
       const m = await registrarMovimientoBodega(tx, {
