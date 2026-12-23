@@ -40,7 +40,7 @@ El navegador consulta las notificaciones cada 5 minutos, sólo con la pestaña v
 
 Nunca se guardan en el repositorio. `wrangler.jsonc` los declara obligatorios: sin ellos no se puede publicar. En la primera publicación se envían junto con el código (`--secrets-file`); después se cambian con `npx wrangler secret put NOMBRE`.
 
-- `DATABASE_URL`: conexión de Neon con **Connection pooling activado** (`-pooler`) el usuario limitado `operix_app`, no el dueño, y `sslmode=verify-full`.
+- `DATABASE_URL`: conexión de Neon con **Connection pooling activado** (`-pooler`), el usuario limitado `operix_app`, no el dueño, y `sslmode=verify-full`.
 - `CRON_TOKEN`: al menos 24 caracteres aleatorios.
 
 `APP_URL` no es secreto y está en `vars` de `wrangler.jsonc`. **Queda impresa en los códigos QR:** defina la dirección definitiva antes de imprimir etiquetas. Si más adelante se usa un dominio propio, mantenga activa la dirección `workers.dev` para que las etiquetas anteriores sigan funcionando.
