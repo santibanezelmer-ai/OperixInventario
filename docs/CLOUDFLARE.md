@@ -12,8 +12,23 @@ El mismo código corre en un servidor propio (Docker o systemd) y en Cloudflare 
 
 ## Requisitos de la cuenta
 
-- **Plan Workers Paid.** El plan gratuito corta cada solicitud a los 10 ms de CPU, y sólo verificar una contraseña con Argon2id toma cerca de 100 ms.
+- **Plan Workers Paid.** Ver la evidencia más abajo.
 - **R2 activado**, con el bucket `operix-inventario-archivos` creado y **sin acceso público**. Los archivos sólo se entregan a través de la aplicación, que revisa los permisos.
+
+## Por qué no alcanza Workers Free
+
+El plan gratuito permite 10 ms de CPU por solicitud. Tolera excesos ocasionales, pero si son constantes corta la ejecución con el error 1102 ([límites](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)).
+
+CPU medida el 2026-12-23 en `workerd`, el motor de Workers, en un equipo de pruebas de 2,1 GHz. Incluye unos 4 ms del servidor local. En la red de Cloudflare los valores variarán.
+
+| Solicitud | CPU |
+|---|---|
+| Página de ingreso | 12 ms |
+| Notificaciones (cada minuto por pestaña abierta) | 23 ms |
+| Pantallas con sesión | 34 a 47 ms |
+| Ingreso con contraseña | 164 ms |
+
+Cambiar el algoritmo de contraseñas no lo resuelve. Argon2id toma 99 ms, PBKDF2 con 600.000 iteraciones 88 ms y scrypt 288 ms. Además, las pantallas superan el límite por sí solas.
 
 ## Secretos
 
