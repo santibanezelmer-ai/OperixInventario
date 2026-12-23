@@ -2,17 +2,17 @@ import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createHash, randomBytes } from "node:crypto";
-import { prisma } from "./db";
+import { prisma, type Tx } from "./db";
 import { AppError } from "./errors";
+import { DIAS_EQUIPO, emitirEquipo, leerEquipo } from "./limites";
 import { EN_WORKERS } from "./plataforma";
 import type { Permiso } from "./permisos";
 
 export const COOKIE_SESION = "operix_session";
 const HORAS = Number(process.env.SESSION_HOURS || 8);
-export const MAX_INTENTOS = 5;
-export const MINUTOS_BLOQUEO = 15;
+const COOKIE_EQUIPO = "operix_equipo";
 
-export { hashPassword, verificarPassword } from "./clave";
+export { hashPassword, verificarPassword, HASH_FICTICIO } from "./clave";
 
 export function validarFortaleza(clave: string): string | null {
   if (clave.length < 10) return "La contraseña debe tener al menos 10 caracteres";
@@ -45,21 +45,30 @@ export async function infoCliente() {
   };
 }
 
-export async function crearSesion(usuarioId: number) {
+const cookieSegura = () => process.env.APP_ENV === "production" || process.env.COOKIE_SECURE === "true";
+
+/** Crea una sesión nueva. Con `db` puede formar parte de una transacción. */
+export async function crearSesion(usuarioId: number, db: Tx | typeof prisma = prisma) {
   const token = randomBytes(32).toString("base64url");
   const { ip, userAgent } = await infoCliente();
-  await prisma.sesion.create({
+  await db.sesion.create({
     data: { id: sha256(token), usuarioId, expiraEn: new Date(Date.now() + HORAS * 3600_000), ip, userAgent },
   });
   const jar = await cookies();
   jar.set(COOKIE_SESION, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.APP_ENV === "production" || process.env.COOKIE_SECURE === "true",
+    secure: cookieSegura(),
     path: "/",
     // Cookie de sesión del navegador (se elimina al cerrarlo); la expiración real se controla en BD.
   });
 }
+
+/** Marca este navegador como equipo conocido de la cuenta (ver limites.ts). */
+export async function recordarEquipo(u: { id: number; passwordHash: string }) {
+  (await cookies()).set(COOKIE_EQUIPO, emitirEquipo(u), { httpOnly: true, sameSite: "lax", secure: cookieSegura(), path: "/api/auth", maxAge: DIAS_EQUIPO * 86400 });
+}
+export const equipoConocido = async (u: { id: number; passwordHash: string } | null) => leerEquipo(u, (await cookies()).get(COOKIE_EQUIPO)?.value);
 
 export async function cerrarSesion() {
   const jar = await cookies();
@@ -126,6 +135,23 @@ export async function requerirApi(...permisos: Permiso[]): Promise<UsuarioSesion
   if (u.debeCambiarClave) throw new AppError("Debe cambiar su contraseña temporal antes de continuar", 403);
   if (permisos.length && !tieneAlguno(u, permisos)) throw new AppError("No tiene permisos para realizar esta acción", 403);
   return u;
+}
+
+/**
+ * Notificaciones sin leer del usuario actual, en una sola consulta. La usa el sondeo del navegador: valida la sesión
+ * igual que requerirApi, pero no la renueva, para que una pestaña abierta no la mantenga viva indefinidamente.
+ */
+export async function contarNoLeidas(): Promise<number> {
+  const token = (await cookies()).get(COOKIE_SESION)?.value;
+  const [s] = token
+    ? await prisma.$queryRaw<{ vigente: boolean; cambiar: boolean; no_leidas: number }[]>`
+        SELECT (s.expira_en > (now() AT TIME ZONE 'UTC') AND u.activo) AS vigente, u.debe_cambiar_clave AS cambiar,
+               (SELECT count(*)::int FROM notificaciones n WHERE n.usuario_id = u.id AND NOT n.leida) AS no_leidas
+        FROM sesiones s JOIN usuarios u ON u.id = s.usuario_id WHERE s.id = ${sha256(token)}`
+    : [];
+  if (!s?.vigente) throw new AppError("Sesión no válida o expirada", 401);
+  if (s.cambiar) throw new AppError("Debe cambiar su contraseña temporal antes de continuar", 403);
+  return s.no_leidas;
 }
 
 /** Verifica que el usuario tenga acceso al centro de costo indicado. */

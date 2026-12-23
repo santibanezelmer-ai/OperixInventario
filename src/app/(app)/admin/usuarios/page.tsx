@@ -5,6 +5,7 @@ import { Badge, Vacio } from "@/components/ui/basicos";
 import { ApiButton } from "@/components/ui/formularios";
 import { fmtFechaHora } from "@/lib/format";
 import { FormUsuario } from "./formularios";
+import { correosBloqueados } from "@/lib/limites";
 
 export const metadata = { title: "Usuarios" };
 
@@ -21,7 +22,7 @@ export default async function Usuarios({ searchParams }: { searchParams: Promise
   ]);
   const opRoles = roles.map((r) => ({ value: r.id, label: r.nombre }));
   const opCentros = centros.map((c) => ({ value: c.id, label: `${c.codigo} — ${c.nombre}` }));
-  const ahora = new Date();
+  const bloqueados = await correosBloqueados(usuarios.map((x) => x.email));
   return (
     <>
       <Encabezado titulo="Usuarios" descripcion="Cuentas de acceso, rol asignado y centros de costo autorizados" acciones={<FormUsuario roles={opRoles} centros={opCentros} />} />
@@ -32,7 +33,7 @@ export default async function Usuarios({ searchParams }: { searchParams: Promise
             <thead><tr><th>Usuario</th><th>Rol</th><th>Centros</th><th>Último acceso</th><th>Estado</th><th /></tr></thead>
             <tbody>{usuarios.map((x) => {
               const global = x.rol.permisos.some((p) => p.permiso.codigo === "acceso.global");
-              const bloqueado = x.bloqueadoHasta && x.bloqueadoHasta > ahora;
+              const bloqueado = bloqueados.has(x.email);
               return (
                 <tr key={x.id}>
                   <td><p className="font-medium">{x.nombre}{x.id === u.id && <span className="ml-1 text-xs text-slate-500">(usted)</span>}</p><p className="text-xs text-slate-500">{x.email}{x.rut && ` · ${x.rut}`}</p></td>

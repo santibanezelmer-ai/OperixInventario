@@ -44,7 +44,7 @@ sudo systemctl start operix-inventario`}</Codigo>
             <li>Los respaldos contienen datos personales: almacénelos cifrados y con acceso restringido.</li>
             <li>El archivo <code>.env</code> (secretos) no se incluye en el respaldo de datos: resguárdelo por separado.</li>
             <li>Antes de actualizar la versión del sistema, ejecute un respaldo manual.</li>
-            <li>Detalle completo en <code>docs/INSTALACION.md</code>, sección «Respaldos».</li>
+            <li>Detalle completo en <code>docs/INSTALACION.md</code>, sección «Respaldos». Si el sistema está en la nube (Neon y Cloudflare), <code>docs/RESPALDOS.md</code>.</li>
           </ul>
         </Tarjeta>
       </div>

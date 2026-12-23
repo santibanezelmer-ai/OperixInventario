@@ -17,8 +17,10 @@ fi
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/operix}"
 KEEP="${BACKUP_KEEP_DAYS:-30}"
 
-# pg_dump no acepta el parámetro ?schema= de Prisma
-PG_URL="${DATABASE_URL%%\?*}"
+# Si la aplicación usa operix_app, BACKUP_DATABASE_URL debe apuntar al usuario dueño.
+# pg_dump no acepta el parámetro schema= de Prisma; el resto (sslmode, por ejemplo) se conserva
+PG_URL="$(sed -E 's/([?&])schema=[^&]*(&|$)/\1/; s/[?&]$//' <<< "${BACKUP_DATABASE_URL:-$DATABASE_URL}")"
+case "$PG_URL" in *-pooler.*) echo "Use la conexión directa de Neon, sin -pooler" >&2; exit 1 ;; esac
 SELLO="$(date +%Y%m%d-%H%M%S)"
 DESTINO="$BACKUP_DIR/$SELLO"
 umask 077

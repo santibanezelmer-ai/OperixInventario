@@ -117,12 +117,12 @@ export async function responderConsulta(id: number, mensaje: string | null, cerr
     if (!c || !puedeVerConsulta(u, c)) throw new AppError("Consulta no encontrada", 404);
     if (c.estado === "CERRADA") throw new AppError("La consulta está cerrada", 409);
     if (!mensaje && !cerrar) throw new AppError("Escriba un mensaje");
-    if (mensaje) await tx.consultaMensaje.create({ data: { consultaId: id, autorId: u.id, mensaje } });
+    const nuevo = mensaje ? await tx.consultaMensaje.create({ data: { consultaId: id, autorId: u.id, mensaje } }) : null;
     const estado = cerrar ? "CERRADA" : c.creadaPorId === u.id ? "ABIERTA" : "RESPONDIDA";
     await tx.consulta.update({ where: { id }, data: { estado } });
     await auditar(tx, u, cerrar ? "CERRAR" : "RESPONDER", "Consulta", id, `Consulta ${c.numero}: ${cerrar ? "cerrada" : "nuevo mensaje"}`);
     const participantes = [c.creadaPorId, ...c.mensajes.map((m) => m.autorId)].filter((x) => x !== u.id);
-    await notificar(tx, participantes, { clave: `consulta-${id}-${Date.now()}`, tipo: "CONSULTA", titulo: `Consulta ${c.numero} ${cerrar ? "cerrada" : "respondida"}`, mensaje: (mensaje ?? c.asunto).slice(0, 200), enlace: `/consultas/${id}` });
+    await notificar(tx, participantes, { clave: `consulta-${id}-${nuevo ? `m${nuevo.id}` : "cerrada"}`, tipo: "CONSULTA", titulo: `Consulta ${c.numero} ${cerrar ? "cerrada" : "respondida"}`, mensaje: (mensaje ?? c.asunto).slice(0, 200), enlace: `/consultas/${id}` });
     return { mensaje: cerrar ? "Consulta cerrada" : "Mensaje enviado" };
   });
 }

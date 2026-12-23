@@ -19,11 +19,18 @@ export async function usuariosConPermiso(db: Tx | typeof prisma, permisos: Permi
 export async function notificar(
   db: Tx | typeof prisma,
   usuarioIds: number[],
-  n: { clave: string; tipo: string; titulo: string; mensaje: string; enlace?: string },
+  { agrupar, ...n }: { clave: string; tipo: string; titulo: string; mensaje: string; enlace?: string; /** Prefijo de clave: si hay un aviso igual sin leer, se actualiza en vez de repetirlo. */ agrupar?: string },
 ) {
-  if (!usuarioIds.length) return 0;
+  let ids = [...new Set(usuarioIds)];
+  if (agrupar && ids.length) {
+    const pendientes = await db.notificacion.findMany({ where: { usuarioId: { in: ids }, leida: false, clave: { startsWith: agrupar } }, select: { id: true, usuarioId: true, mensaje: true } });
+    const viejos = pendientes.filter((p) => p.mensaje !== n.mensaje).map((p) => p.id);
+    if (viejos.length) await db.notificacion.updateMany({ where: { id: { in: viejos } }, data: { titulo: n.titulo, mensaje: n.mensaje } });
+    ids = ids.filter((id) => !pendientes.some((p) => p.usuarioId === id));
+  }
+  if (!ids.length) return 0;
   const r = await db.notificacion.createMany({
-    data: [...new Set(usuarioIds)].map((usuarioId) => ({ usuarioId, ...n })),
+    data: ids.map((usuarioId) => ({ usuarioId, ...n })),
     skipDuplicates: true,
   });
   return r.count;

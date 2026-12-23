@@ -12,7 +12,7 @@ if [[ -z "${DATABASE_URL:-}" && -r "$ENV_FILE" ]]; then
 fi
 : "${DATABASE_URL:?Defina DATABASE_URL}"
 : "${STORAGE_DIR:?Defina STORAGE_DIR}"
-PG_URL="${DATABASE_URL%%\?*}"
+PG_URL="$(sed -E 's/([?&])schema=[^&]*(&|$)/\1/; s/[?&]$//' <<< "${BACKUP_DATABASE_URL:-$DATABASE_URL}")"
 
 [[ -f "$ORIGEN/base.dump" && -f "$ORIGEN/archivos.tar.gz" ]] || { echo "Respaldo incompleto en $ORIGEN" >&2; exit 1; }
 echo "Verificando sumas de control..."

@@ -33,15 +33,15 @@ Monolito modular: una sola aplicación desplegable, organizada por módulos func
 
 ## Seguridad
 
-- **Contraseñas**: Argon2id (19 MiB, 2 iteraciones). Política: ≥ 10 caracteres combinando mayúsculas, minúsculas y números (≥ 12 para el administrador inicial). Bloqueo de 15 minutos tras 5 intentos fallidos; tiempo constante ante usuarios inexistentes.
-- **Sesiones**: token aleatorio de 256 bits en cookie `HttpOnly`, `SameSite=Lax`, `Secure` en producción; en la base sólo se guarda su SHA-256. Expiración deslizante (`SESSION_HOURS`). Cambiar rol, desactivar o restablecer clave cierra las sesiones del usuario.
+- **Contraseñas**: Argon2id (19 MiB, 2 iteraciones). Política: ≥ 10 caracteres combinando mayúsculas, minúsculas y números (≥ 12 para el administrador inicial). Bloqueo de 15 minutos tras 5 intentos fallidos, aplicado al origen y no a la cuenta (`src/lib/limites.ts`); misma respuesta y tiempo similar ante usuarios inexistentes. Detalle en [SEGURIDAD.md](SEGURIDAD.md).
+- **Sesiones**: token aleatorio de 256 bits en cookie `HttpOnly`, `SameSite=Lax`, `Secure` en producción; en la base sólo se guarda su SHA-256. Expiración deslizante (`SESSION_HOURS`). Cambiar rol, desactivar, cambiar o restablecer la clave cierra las sesiones del usuario.
 - **Autorización (RBAC)**: permisos atómicos (`src/lib/permisos.ts`) asignados a roles editables. Cada API llama a `requerirApi(permiso)`; las páginas a `requerirPagina`. El alcance por centro de costo (`verificarCentro`, filtros por `u.centros`) se aplica en servidor; el permiso `acceso.global` lo omite.
 - **Segregación de funciones**: quien solicita un traslado o baja no puede aprobarlo (salvo el rol Administrador). Las bajas exigen N° de resolución.
 - **CSRF**: toda solicitud que modifica datos debe tener `Origin` igual al host.
 - **Archivos**: lista blanca de extensiones con verificación de firma (magic bytes), nombres aleatorios, almacenamiento fuera del sitio público y descarga sólo a través de `/api/archivos/:id` con control de permisos y centro, `nosniff` y CSP `sandbox`.
 - **XML de facturas**: se rechazan `DOCTYPE`/`ENTITY` (XXE) y archivos > 5 MB.
 - **Cabeceras**: `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` (cámara sólo propia), HSTS.
-- **Auditoría**: tabla `auditoria` de sólo inserción (trigger que impide UPDATE/DELETE) con usuario, IP, agente, datos antes/después. El historial de movimientos de bienes también es inmutable.
+- **Auditoría**: tabla `auditoria` de sólo inserción (triggers que impiden UPDATE, DELETE y TRUNCATE) con usuario, IP, agente, datos antes/después. El historial de movimientos de bienes también es inmutable.
 - **Cierre mensual**: `asegurarPeriodoAbierto` bloquea altas (incluida la carga inicial Excel), edición de valores de bienes, movimientos de bodega, procesos contables y bajas en meses cerrados. La reapertura requiere un permiso separado, motivo y resolución, y queda en bitácora.
 
 ## Reglas contables
@@ -60,7 +60,7 @@ Monolito modular: una sola aplicación desplegable, organizada por módulos func
 
 ## Alertas
 
-`generarAlertas()` crea notificaciones (deduplicadas por clave) para stock crítico, garantías por vencer, préstamos atrasados y mantenciones próximas, dirigidas a los usuarios con el permiso y centro correspondientes. Se ejecuta por cron (`POST /api/alertas/ejecutar` con `CRON_TOKEN`) y, como respaldo, al navegar si pasó más de una hora.
+`generarAlertas()` crea notificaciones (deduplicadas por clave) para stock crítico, garantías por vencer, préstamos atrasados y mantenciones próximas, dirigidas a los usuarios con el permiso y centro correspondientes. Se ejecuta por cron (`POST /api/alertas/ejecutar` con `CRON_TOKEN`) y, como respaldo, al navegar si pasó más de una hora. Una alerta sin leer se actualiza en vez de repetirse.
 
 ## Pruebas
 

@@ -1,5 +1,6 @@
 import { prisma } from "./db";
 import { notificar, usuariosConPermiso } from "./notificaciones";
+import type { Permiso } from "./permisos";
 import { parametro } from "./parametros";
 import { fmtFecha, fmtNum } from "./format";
 import { hoyDate } from "./periodos";
@@ -11,6 +12,13 @@ export async function generarAlertas() {
   const hoy = hoyDate();
   const clave = dia(hoy);
   let total = 0;
+  // Una consulta por permiso y centro, no una por cada alerta.
+  const memo = new Map<string, Promise<number[]>>();
+  const destinatarios = (permiso: Permiso, centro: number | null) => {
+    const k = `${permiso}:${centro}`;
+    if (!memo.has(k)) memo.set(k, usuariosConPermiso(prisma, [permiso], centro));
+    return memo.get(k)!;
+  };
 
   // 1) Stock crítico
   const criticos = await prisma.$queryRaw<{ bodega_id: number; bodega: string; centro: number; producto_id: number; codigo: string; nombre: string; cantidad: number; minimo: number }[]>`
@@ -19,11 +27,11 @@ export async function generarAlertas() {
     FROM stock_bodega s JOIN productos p ON p.id = s.producto_id JOIN bodegas b ON b.id = s.bodega_id
     WHERE p.activo AND b.activa AND COALESCE(s.stock_minimo, p.stock_minimo) > 0 AND s.cantidad <= COALESCE(s.stock_minimo, p.stock_minimo)`;
   for (const c of criticos) {
-    const us = await usuariosConPermiso(prisma, ["bodegas.operar"], c.centro);
+    const us = await destinatarios("bodegas.operar", c.centro);
     total += await notificar(prisma, us, {
-      clave: `stock:${c.bodega_id}:${c.producto_id}:${clave}`, tipo: "STOCK_CRITICO",
+      clave: `stock:${c.bodega_id}:${c.producto_id}:${clave}`, agrupar: `stock:${c.bodega_id}:${c.producto_id}:`, tipo: "STOCK_CRITICO",
       titulo: `Stock crítico: ${c.codigo}`, mensaje: `${c.nombre} en ${c.bodega}: ${fmtNum(c.cantidad)} (mínimo ${fmtNum(c.minimo)})`,
-      enlace: `/bodegas/stock?bodega=${c.bodega_id}`,
+      enlace: `/bodegas?bodega=${c.bodega_id}`,
     });
   }
 
@@ -35,7 +43,7 @@ export async function generarAlertas() {
     include: { activo: { select: { id: true, codigo: true, descripcion: true, centroCostoId: true } } },
   });
   for (const g of garantias) {
-    const us = await usuariosConPermiso(prisma, ["mantenciones.gestionar"], g.activo.centroCostoId);
+    const us = await destinatarios("mantenciones.gestionar", g.activo.centroCostoId);
     total += await notificar(prisma, us, {
       clave: `garantia:${g.id}`, tipo: "GARANTIA",
       titulo: `Garantía por vencer: ${g.activo.codigo}`, mensaje: `${g.activo.descripcion} — vence el ${fmtFecha(g.fechaVencimiento)}`,
@@ -49,9 +57,9 @@ export async function generarAlertas() {
     include: { activo: { select: { codigo: true, descripcion: true, centroCostoId: true } }, responsable: { select: { nombre: true } } },
   });
   for (const p of atrasados) {
-    const us = await usuariosConPermiso(prisma, ["prestamos.gestionar"], p.activo.centroCostoId);
+    const us = await destinatarios("prestamos.gestionar", p.activo.centroCostoId);
     total += await notificar(prisma, [...us, p.solicitadoPorId], {
-      clave: `prestamo-atraso:${p.id}:${clave}`, tipo: "PRESTAMO_ATRASADO",
+      clave: `prestamo-atraso:${p.id}:${clave}`, agrupar: `prestamo-atraso:${p.id}:`, tipo: "PRESTAMO_ATRASADO",
       titulo: `Préstamo atrasado ${p.numero}`, mensaje: `${p.activo.codigo} ${p.activo.descripcion} — ${p.responsable.nombre}, debía devolverse el ${fmtFecha(p.fechaDevolucionPrevista, false)}`,
       enlace: `/prestamos?estado=ATRASADO`,
     });
@@ -64,7 +72,7 @@ export async function generarAlertas() {
     include: { activo: { select: { id: true, codigo: true, centroCostoId: true } } },
   });
   for (const m of mants) {
-    const us = await usuariosConPermiso(prisma, ["mantenciones.gestionar"], m.activo.centroCostoId);
+    const us = await destinatarios("mantenciones.gestionar", m.activo.centroCostoId);
     const vencida = m.fechaProgramada < hoy;
     total += await notificar(prisma, us, {
       clave: `mantencion:${m.id}:${vencida ? "vencida" : "proxima"}`, tipo: "MANTENCION",
@@ -82,9 +90,24 @@ export async function generarAlertas() {
   return { generadas: total, stockCritico: criticos.length, garantias: garantias.length, atrasados: atrasados.length, mantenciones: mants.length};
 }
 
+let revisadoEn = 0;
+
 /** Ejecuta las alertas si pasó más de una hora desde la última ejecución (respaldo al cron). */
 export async function generarAlertasSiCorresponde() {
-  const p = await prisma.parametroSistema.findUnique({ where: { clave: "alertas.ultima_ejecucion" } });
-  if (p && Date.now() - new Date(p.valor).getTime() < 3600_000) return;
-  await generarAlertas().catch((e) => console.error("[alertas]", e));
+  // Cada proceso consulta a lo más una vez cada 10 minutos.
+  if (Date.now() - revisadoEn < 600_000) return;
+  revisadoEn = Date.now();
+  const clave = "alertas.ultima_ejecucion";
+  try {
+    const p = await prisma.parametroSistema.findUnique({ where: { clave } });
+    if (p && Date.now() - new Date(p.valor).getTime() < 3600_000) return;
+    // Sólo una de las solicitudes simultáneas logra reservar la ejecución.
+    const ahora = new Date().toISOString();
+    const reserva = p
+      ? await prisma.parametroSistema.updateMany({ where: { clave, valor: p.valor }, data: { valor: ahora } })
+      : await prisma.parametroSistema.createMany({ data: [{ clave, valor: ahora, descripcion: "Última generación de alertas (automático)" }], skipDuplicates: true });
+    if (reserva.count) await generarAlertas();
+  } catch (e) {
+    console.error("[alertas]", e);
+  }
 }

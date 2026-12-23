@@ -1,9 +1,10 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { ruta, cuerpo } from "@/lib/api";
-import { requerirApi } from "@/lib/auth";
+import { contarNoLeidas, requerirApi } from "@/lib/auth";
 
-export const GET = ruta(async () => {
+export const GET = ruta(async (req) => {
+  if (req.nextUrl.searchParams.has("resumen")) return { noLeidas: await contarNoLeidas() };
   const u = await requerirApi();
   const [items, noLeidas] = await Promise.all([
     prisma.notificacion.findMany({ where: { usuarioId: u.id }, orderBy: { createdAt: "desc" }, take: 20 }),

@@ -125,7 +125,7 @@ Los respaldos requieren `pg_dump`/`pg_restore` de la misma versión mayor de Pos
 - [ ] `APP_ENV=production` (cookie de sesión `Secure`, `HttpOnly`, `SameSite=Lax`).
 - [ ] `.env.production` / `/etc/operix/operix.env` con permisos 640 y fuera del repositorio.
 - [ ] Cambiar la contraseña del administrador inicial y quitar `ADMIN_INITIAL_PASSWORD`.
-- [ ] PostgreSQL sólo en localhost o red interna de Docker; usuario de base sin privilegios de superusuario.
+- [ ] PostgreSQL sólo en localhost o red interna de Docker; usuario de base sin privilegios de superusuario. Recomendado: `operix_app` (`scripts/rol-aplicacion.sql`) para la aplicación, y `BACKUP_DATABASE_URL` con el usuario dueño para los respaldos.
 - [ ] Firewall: sólo 80/443 (y SSH restringido).
 - [ ] Respaldos diarios copiados fuera del servidor y prueba de restauración semestral.
 - [ ] Revisar periódicamente Administración › Auditoría.

@@ -12,7 +12,7 @@ import path from "node:path";
 const args = process.argv.slice(2);
 const opcion = (n) => { const i = args.indexOf(n); return i < 0 ? undefined : args[i + 1]; };
 // Tablas que no se migran: las sesiones se invalidan y el historial de Prisma ya existe en el destino.
-const NO_MIGRAR = ["_prisma_migrations", "sesiones"];
+const NO_MIGRAR = ["_prisma_migrations", "sesiones", "limites_ingreso"];
 
 const GRUPOS = {
   "Usuarios, roles y permisos": ["usuarios", "roles", "permisos", "roles_permisos", "usuarios_centros_costo", "sesiones"],

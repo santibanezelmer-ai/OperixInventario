@@ -1,5 +1,5 @@
 // OPERIX Inventario en Cloudflare Workers. Ver docs/CLOUDFLARE.md.
-// Secretos (nunca en este archivo): DATABASE_URL y CRON_TOKEN.
+// Secretos (nunca en este archivo): DATABASE_URL (usuario operix_app) y CRON_TOKEN.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "operix-inventario",
@@ -14,7 +14,7 @@
   // Alertas diarias, 11:15 UTC (07:15 u 08:15 en Chile).
   "triggers": { "crons": ["15 11 * * *"] },
   // Requiere el plan Workers Paid: el plan gratuito corta cada solicitud a los 10 ms de CPU.
-  "limits": { "cpu_ms": 120000 },
+  "limits": { "cpu_ms": 30000 },
   "observability": { "enabled": true },
   "vars": { "APP_ENV": "production", "TZ": "America/Santiago", "SESSION_HOURS": "8", "MAX_UPLOAD_MB": "25" }
 }

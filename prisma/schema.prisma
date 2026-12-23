@@ -200,6 +200,7 @@ model Usuario {
   passwordHash     String    @map("password_hash")
   activo           Boolean   @default(true)
   rolId            Int       @map("rol_id")
+  /// Sin uso desde diciembre de 2026, igual que bloqueadoHasta: reemplazados por LimiteIngreso.
   intentosFallidos Int       @default(0) @map("intentos_fallidos")
   bloqueadoHasta   DateTime? @map("bloqueado_hasta")
   debeCambiarClave Boolean   @default(false) @map("debe_cambiar_clave")
@@ -316,6 +317,17 @@ model Notificacion {
   @@unique([usuarioId, clave])
   @@index([usuarioId, leida])
   @@map("notificaciones")
+}
+
+/// Contadores de intentos de ingreso (src/lib/limites.ts). Datos temporales.
+model LimiteIngreso {
+  clave  String   @id @db.VarChar(160)
+  cuenta Int
+  maximo Int
+  vence  DateTime @db.Timestamptz(3)
+
+  @@index([vence])
+  @@map("limites_ingreso")
 }
 
 model ParametroSistema {
