@@ -19,3 +19,6 @@ npm-debug.log*
 backups/
 deploy/certs/*.pem
 deploy/certs/*.key
+
+# resultados de scripts/auditar-db.mjs
+/auditoria-*.json
