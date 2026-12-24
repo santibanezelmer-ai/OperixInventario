@@ -2,7 +2,7 @@
  * Con EN_CLOUDFLARE=1 comprueba además los topes de cloudflare/worker.ts. */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { crearPrisma } from "../../src/lib/db";
 
 const BASE = (process.env.OPERIX_URL || "http://localhost:3000").replace(/\/$/, "");
@@ -60,5 +60,22 @@ test("adjuntos grandes y respaldo", async (t) => {
     assert.deepEqual(archivos[0], { id: a.id, rutaRelativa: a.rutaRelativa, sha256: sha(contenido), tamano: contenido.length });
     assert.equal(sha(await bytes(await pedir(uno, { headers: h }))), sha(contenido));
     assert.ok(await db.auditoria.findFirst({ where: { accion: "RESPALDO" } }), "queda en la auditoría");
+  });
+  await t.test("repone un adjunto perdido sólo con su contenido exacto y sin reemplazar", async () => {
+    const h = { authorization: `Bearer ${process.env.RESPALDO_TOKEN}` };
+    // El registro apunta a un archivo físico que no existe, como en un almacén nuevo tras una restauración.
+    const perdido = await db.archivo.create({ data: { nombreOriginal: "p.mp4", rutaRelativa: `2020/01/${randomUUID()}.mp4`, mime: "video/mp4", tamano: contenido.length, sha256: sha(contenido), categoria: "VIDEO", subidoPorId: a.subidoPorId } });
+    const uno = `/api/respaldo/archivos/${perdido.id}`;
+    const poner = (b: Buffer, headers: Record<string, string> = h) => pedir(uno, { method: "PUT", body: new Uint8Array(b), headers });
+    assert.equal((await pedir(uno, { headers: h })).status, 404);
+    for (const authorization of ["", `Bearer ${process.env.CRON_TOKEN}`]) assert.equal((await poner(contenido, { authorization })).status, 401);
+    const alterado = Buffer.from(contenido); alterado[MB] ^= 1;
+    assert.equal((await poner(alterado)).status, 422);
+    assert.equal((await poner(contenido.subarray(1))).status, 422);
+    assert.equal((await pedir(uno, { headers: h })).status, 404, "nada quedó guardado");
+    assert.deepEqual(await (await poner(contenido)).json(), { repuesto: true });
+    assert.deepEqual(await (await poner(contenido)).json(), { repuesto: false });
+    assert.equal(sha(await bytes(await pedir(uno, { headers: h }))), sha(contenido));
+    assert.equal(await db.auditoria.count({ where: { accion: "RESTAURAR", entidadId: String(perdido.id) } }), 1);
   });
 });

@@ -90,6 +90,19 @@ export async function guardarArchivo(file: File): Promise<ArchivoGuardado> {
   };
 }
 
+/** Repone un archivo perdido durante una restauración. Nunca reemplaza uno existente: en ese caso devuelve false. */
+export async function reponerArchivo(rel: string, buf: Buffer): Promise<boolean> {
+  if (EN_WORKERS) {
+    const r = await adjunto(rel).fetch("https://adjunto/", { method: "PUT", body: buf, headers: { "x-tamano": String(buf.length) } });
+    if (r.status === 409) return false;
+    if (r.status !== 201) throw new AppError("No se pudo guardar el archivo", 503);
+    return true;
+  }
+  const abs = rutaAbsoluta(rel);
+  await mkdir(path.dirname(abs), { recursive: true });
+  return writeFile(abs, buf, { mode: 0o640, flag: "wx" }).then(() => true, (e: NodeJS.ErrnoException) => { if (e.code === "EEXIST") return false; throw e; });
+}
+
 function rutaAbsoluta(rel: string): string {
   const abs = path.resolve(STORAGE_DIR, rel);
   if (!abs.startsWith(STORAGE_DIR + path.sep)) throw new AppError("Ruta de archivo inválida", 400);

@@ -1,5 +1,5 @@
 -- Usuario de base de datos para los respaldos programados (operix_respaldo): sólo puede leer.
--- Lo ejecuta el dueño de la base y se repite cada vez que una migración agregue tablas. No modifica datos.
+-- Lo ejecuta el dueño de la base (el mismo usuario de las migraciones). No modifica datos.
 -- No puede ingresar hasta que se le asigne una contraseña, en una sesión aparte:  ALTER ROLE operix_respaldo PASSWORD '...';
 DO $$
 BEGIN
@@ -14,4 +14,7 @@ END $$;
 GRANT USAGE ON SCHEMA public TO operix_respaldo;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO operix_respaldo;
 GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO operix_respaldo;
+-- Las tablas que agreguen futuras migraciones también quedan incluidas.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO operix_respaldo;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON SEQUENCES TO operix_respaldo;
 ALTER ROLE operix_respaldo SET default_transaction_read_only = on;

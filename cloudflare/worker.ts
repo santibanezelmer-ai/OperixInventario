@@ -11,7 +11,7 @@ import app from "../.open-next/worker.js";
 interface Entorno { SERVIDOR: DurableObjectNamespace; CRON_TOKEN?: string; APP_URL?: string }
 
 const MB = 1024 * 1024;
-const SUBIDAS = /^\/api\/(archivos|admin\/tutoriales|carga-inicial\/[a-z]+|compras\/xml)$/;
+const SUBIDAS = /^\/api\/(archivos|admin\/tutoriales|carga-inicial\/[a-z]+|compras\/xml|respaldo\/archivos\/\d+)$/;
 const INFORMES = /^\/api\/reportes\//;
 
 /** Largo del cuerpo, o el código de rechazo. Se decide antes de leerlo: la aplicación lo carga completo en memoria. */
@@ -28,7 +28,7 @@ export class Servidor extends DurableObject<Entorno> {
   fetch(solicitud: Request): Promise<Response> {
     const atender = () => app.fetch(solicitud, this.env, this.ctx) as Promise<Response>;
     const ruta = new URL(solicitud.url).pathname;
-    if (!INFORMES.test(ruta) && !(solicitud.method === "POST" && SUBIDAS.test(ruta))) return atender();
+    if (!INFORMES.test(ruta) && !(["POST", "PUT"].includes(solicitud.method) && SUBIDAS.test(ruta))) return atender();
     // Hay 128 MB de memoria para todos: los informes y las subidas pasan de a uno. Una tarea trabada cede a los 60 s.
     const r = this.turno.then(atender);
     this.turno = Promise.race([r.catch(() => {}), new Promise((listo) => setTimeout(listo, 60_000))]);
