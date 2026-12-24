@@ -2,7 +2,21 @@
 
 El mismo código corre en un servidor propio (Docker o systemd) y en Cloudflare. Esta guía cubre la segunda opción, sólo con planes gratuitos y sin registrar un medio de pago: al agotar una cuota el servicio rechaza solicitudes, no cobra.
 
-> **Pendiente antes de publicar:** comprobar en la red de Cloudflare la CPU, la memoria y la demora. Todo lo medido aquí es de un equipo de pruebas con `workerd`, el motor de Workers.
+**En producción desde el 24-12-2026:** https://operix-inventario.santibanez-elmer.workers.dev
+
+Medido ese día en la red de Cloudflare, desde EE. UU. y con la base casi vacía:
+
+| Qué | Resultado |
+|---|---|
+| CPU por solicitud en el Durable Object | Interrumpida a los 32,5 s |
+| Memoria | 110 MB ocupados sin error |
+| Viaje a la base en São Paulo | 120 ms |
+| Pantallas | Mediana 1,2 s; máxima 3 s |
+| Ingreso con contraseña, primera vez | 5 s |
+| 12 visitas simultáneas | Hasta 7 s |
+| Adjunto de 10 MB | Sube en 3,3 s y baja en 2 s, idéntico |
+
+Las demás cifras de esta guía son de un equipo de pruebas con `workerd`, el motor de Workers.
 
 ## Arquitectura
 
@@ -15,7 +29,7 @@ El mismo código corre en un servidor propio (Docker o systemd) y en Cloudflare.
 | Cron Trigger, 11:15 UTC | Alertas diarias |
 | GitHub Actions | Respaldo diario cifrado ([RESPALDOS.md](RESPALDOS.md)) |
 
-**Por qué un Durable Object.** Workers Free da 10 ms de CPU por solicitud; una pantalla usa 34 a 47 ms y un ingreso con contraseña 164 ms. Los Durable Objects, también gratuitos, documentan 30 s. Así Argon2id conserva sus parámetros. El límite de 30 s en el plan gratuito está en la [página de límites](https://developers.cloudflare.com/durable-objects/platform/limits/), pero otra página es ambigua: por eso hay que probarlo.
+**Por qué un Durable Object.** Workers Free da 10 ms de CPU por solicitud; una pantalla usa 34 a 47 ms y un ingreso con contraseña 164 ms. Los Durable Objects, también gratuitos, documentan 30 s. Así Argon2id conserva sus parámetros. El límite de 30 s está en la [página de límites](https://developers.cloudflare.com/durable-objects/platform/limits/) y se comprobó en producción.
 
 **Lo que se cede.** Es un solo servidor, probablemente en el este de EE. UU. Alcanza para una institución, no para miles de usuarios simultáneos.
 
@@ -60,7 +74,7 @@ El navegador consulta las notificaciones cada 5 minutos, sólo con la pestaña v
 
 ## Secretos
 
-Nunca se guardan en el repositorio; sin ellos no se puede publicar. La primera vez se envían con `--secrets-file`; después, con `npx wrangler secret put NOMBRE`.
+Nunca se guardan en el repositorio; sin ellos no se puede publicar. Están cargados en el Worker; se reemplazan en Settings → Variables and Secrets o con `npx wrangler secret put NOMBRE`.
 
 - `DATABASE_URL`: conexión `-pooler` de Neon, usuario `operix_app` y `sslmode=verify-full`.
 - `CRON_TOKEN` y `RESPALDO_TOKEN`: al menos 24 caracteres aleatorios, distintos entre sí.
@@ -71,11 +85,10 @@ Las migraciones usan la conexión directa y el usuario dueño: `npx prisma migra
 
 ## Probar y publicar
 
-`npm run cf:build` compila, `npm run cf:dev` corre en el equipo con `.dev.vars` y `npm run cf:deploy` **publica**.
+Cloudflare compila y publica desde GitHub (Workers Builds, 3.000 minutos gratuitos al mes). **Cada cambio que llega a la rama `claude/exciting-lovelace-xkbuy1` se publica solo**, salvo los que sólo tocan `docs/`, `tests/`, `.github/` o archivos `.md`. La rama se cambia en Cloudflare: Workers & Pages → operix-inventario → Settings → Builds.
 
-1. Probar CPU, memoria y demora con un Worker temporal sin datos, y borrarlo.
-2. `npm run cf:build` y `npx wrangler deploy --secrets-file ARCHIVO`, con un archivo fuera del repositorio que se borra al terminar.
-3. Comprobar ingreso, cambio de contraseña temporal, un adjunto, un informe y una carga pequeña.
-4. Activar el respaldo y comprobar su primera ejecución.
+La publicación usa la credencial de compilación que ya existía en la cuenta, «stockapp build token». Si se elimina, la aplicación sigue funcionando, pero no se podrá publicar hasta elegir otra en esa misma pantalla.
+
+Antes de enviar un cambio: `npm test`, `npm run typecheck` y `npm run cf:build`. Después de publicar: comprobar ingreso, un adjunto y un informe.
 
 Para volver atrás: `npx wrangler rollback`. No revierte la base de datos. **No elimine las clases `Servidor` ni `Adjunto` de `migrations`:** borrar `Adjunto` elimina los archivos guardados.
